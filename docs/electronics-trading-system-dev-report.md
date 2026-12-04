@@ -1,10 +1,10 @@
 # 電子零件交易系統 — 詳細開發報告
 
-> **狀態：** 逐步認證中 — **S1～S8 已認證**（含 S2-1.4／S7-1.1）；**S9-0.1 待簽**  
+> **狀態：** **S1～S9 全部已認證（工作坊收束）** — 規格凍結；另行獨立倉庫開碼  
 > **日期：** 2026-12-04（Asia/Shanghai）  
-> **認證底稿：** [electronics-trading-step-workshop.md](./electronics-trading-step-workshop.md)（每步簽核後回寫本章）  
-> **定位：** **獨立新專案**（獨立倉庫／獨立 DB／獨立 Auth），與現網已運行的 deco_sys **分開**；本目錄文件僅為規劃暫存，開碼時遷入新倉庫  
-> **文件用途：** 作為開工前的產品／技術共識與認證規格；S1–S5 簽核後於新專案開工  
+> **認證底稿：** [electronics-trading-step-workshop.md](./electronics-trading-step-workshop.md)  
+> **定位：** **獨立新專案**（獨立倉庫／獨立 DB／獨立 Auth），與現網 deco_sys **分開**；本目錄文件為規劃暫存，開碼時遷入新倉庫  
+> **文件用途：** 開工前產品／技術共識與認證規格源  
 
 ---
 
@@ -788,7 +788,7 @@ type TradingContext = {
 本報告把「三角色組別隔離 + 客貨歸屬 + 規格／條件匹配 + 聯繫請求解鎖 + **每筆客／貨完整更新日誌與文件（依權限瀏覽）**」收斂成可實作方案；**部署已確認為與現網 deco_sys 分離的獨立專案**。
 
 **建議下一步（逐步認證）：**  
-走 [逐步認證工作坊](./electronics-trading-step-workshop.md)。**S8 已認證**；**S2-1.4** AI 錄貨＝文字／語音＋規格圖一併分析→核對補齊→確認入庫。請審 **S9-0.1** 後回 **`同意 S9`**。  
+走 [逐步認證工作坊](./electronics-trading-step-workshop.md)。**S1～S9 全部已認證（收束）**。開碼請遷文件至獨立倉庫，以 S9.1 七條為 MVP 驗收門檻。  
 
 ---
 
@@ -804,7 +804,7 @@ type TradingContext = {
 | S6 | IA／路由／新專案殼 | **已認證 S6-1.0** | §7–8 | [S6](./electronics-trading-step-workshop.md#s6--畫面-ia路由新專案殼含建倉) |
 | S7 | 權限／可見性測試矩陣 | **已認證 S7-1.1** | §3、§5.6、§8.2 | [S7](./electronics-trading-step-workshop.md#s7--權限可見性實作與測試矩陣) |
 | S8 | Admin／經理／種子演示 | **已認證 S8-1.0** | §9、§10、§13 | [S8](./electronics-trading-step-workshop.md#s8--admin經理後台與種子演示) |
-| S9 | MVP 驗收與第 2 期 | **待簽 S9-0.1** | §9、§11–12 | [S9](./electronics-trading-step-workshop.md#s9--mvp-驗收與第-2-期-backlog) |
+| S9 | MVP 驗收與第 2 期 | **已認證 S9-1.0** | §9、§11–12 | [S9](./electronics-trading-step-workshop.md#s9--mvp-驗收與第-2-期-backlog) |
 
 **認證約定：** 一次只簽一步；工作坊細節確認後回寫主報告並標版本（如 `已認證 S1-1.0`）。
 
