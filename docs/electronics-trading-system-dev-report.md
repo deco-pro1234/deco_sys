@@ -6,7 +6,8 @@
 > - **第一部分（給客戶）：** [electronics-trading-client-brief.md](./electronics-trading-client-brief.md) — 業務結構白話說明，少技術詞  
 > - **第二部分（給開發）：** **本文件** ＋ [electronics-trading-step-workshop.md](./electronics-trading-step-workshop.md) — 技術抉擇、資料模型、權限測試、認證細節  
 > **定位：** **獨立新專案**（獨立倉庫／獨立 DB／獨立 Auth），與現網 deco_sys **分開**；開碼時遷入新倉庫  
-> **R2 摘要：** 僅 `SYS_ADMIN`（系統設定）與 `USER`（全權業務功能）；取消銷售組／經理／銷售員分層
+> **R2 摘要：** 僅 `SYS_ADMIN`（系統設定）與 `USER`（全權業務功能）；取消銷售組／經理／銷售員分層  
+> **R2b：** 貨源允許缺項儲存（**基本規格／數量**為硬擋，欄位名單 TBD）；不完整貨源在**所有展示**標「資料不完整」
 
 ---
 
