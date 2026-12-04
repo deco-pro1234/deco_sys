@@ -1,68 +1,70 @@
-# 電子零件交易系統 — 詳細開發報告
+# 電子零件（GPU／AI 伺服器）交易系統 — R6 實作規格（開碼權威）
 
-> **狀態：** S1～S9 已認證；**角色模型修訂 R2（兩角色）已鎖定** — 另行獨立倉庫開碼  
+> **狀態：** S1～S9 已認證；**R2～R6 已鎖定**（本文件為現行唯一開碼權威）  
 > **日期：** 2026-12-04（Asia/Shanghai）  
-> **文件分冊：**  
-> - **第一部分（給客戶）：** [electronics-trading-client-brief.md](./electronics-trading-client-brief.md) — 業務結構白話說明，少技術詞  
-> - **第二部分（給開發）：** **本文件** ＋ [electronics-trading-step-workshop.md](./electronics-trading-step-workshop.md) — 技術抉擇、資料模型、權限測試、認證細節  
-> **定位：** **獨立新專案**（獨立倉庫／獨立 DB／獨立 Auth），與現網 deco_sys **分開**；開碼時遷入新倉庫  
-> **R2 摘要：** 僅 `SYS_ADMIN`（系統設定）與 `USER`（全權業務功能）；取消銷售組／經理／銷售員分層  
-> **R2b：** 貨源允許缺項儲存（**基本規格／數量**為硬擋，欄位名單 TBD）；不完整貨源在**所有展示**標「資料不完整」  
-> **R3：** 主調＝團隊貨／客管理；狀況＋備註日誌可匯出 PDF；盤源「客戶產品報告」可勾選欄位；貨↔客匹配列表可產 PDF  
-> **R4：** 貨源多 `ContractSlot` 各自獨立編修；成交約回簽後 **AI 核對**（規則 diff＋OpenRouter 語意）對照系統出約版  
-> **R5：** 他人主檔＝USER 僅非 PII；**取消聯繫／意向溝通**；Save Gate 名單仍待定  
-> **R6：** 客戶貨源報告僅 Owner＋Admin 且每次可選欄位；**出約 AI／回簽核對必須在該貨源 ContractSlot 內**（防跨貨源混條款）
+> **部署：** **獨立新倉庫／獨立 DB／獨立 Auth**；與現網 deco_sys **分專案**，無執行期依賴  
+> **分冊：**  
+> - 客戶白話：[electronics-trading-client-brief.md](./electronics-trading-client-brief.md)  
+> - 逐步認證細節：[electronics-trading-step-workshop.md](./electronics-trading-step-workshop.md)（文首 R2～R6、S2.9、S9.1 為準）  
+> **領域：** GPU／AI 伺服器設備盤源與客源管理、撮合、多類 PDF、貨源多合約倉位、倉位內 AI 出約與回簽核對
+
 ---
 
-## 文件怎麼用（開發團隊）
+## ⚠ 開碼權威（必讀）
 
-| 對象 | 讀什麼 | 用途 |
-|------|--------|------|
-| 客戶／業務 | 第一部分客戶說明 | 對齊範圍、角色、流程、隱私、驗收 |
-| 工程／架構 | 本報告 §1–§15 ＋ 工作坊 S1–S9 | 開碼依據；技術選型與不變式 |
-| 測試 | 工作坊 TC-S* ＋ S9.1 七條 | MVP 驗收門檻 |
+**開碼權威 = 本文件 §2～§13 ＋ 工作坊文首 R2～R6 ＋ S2.9 ＋ S9.1。**
 
-**本文件即第二部分主體。** 客戶請優先讀第一部分；以下章節含技術用語與結構鋪排，供開發抉擇。
+| 鎖定 | 內容 |
+|------|------|
+| **R2** | 僅 `SYS_ADMIN`（系統設定）＋ `USER`（全權業務）。**無**銷售組／經理／銷售員分層 |
+| **R2b** | 貨源允許缺項儲存；硬擋 Save Gate＝**基本設備規格與／或數量**（欄位名單 **TBD**）；不完整貨源在**所有展示**標「**資料不完整**」 |
+| **R3** | 主調＝團隊貨／客管理；狀況＋備註時間軸；歷史日誌 PDF；匹配列表 PDF；客戶貨源報告（由 **R6** 再收斂權限） |
+| **R4** | 每筆貨源多個 `ContractSlot`，各自獨立版本鏈；回簽後 **規則 diff ＋ OpenRouter AI** 對照該倉位凍結 canonical |
+| **R5** | 他人主檔＝其他 `USER` 僅**非 PII**；~~`ContactRequest`~~／~~`DealIntent`~~ **CANCELLED／不起用**；Save Gate 名單仍 TBD；客源多倉位 **MVP 不做** |
+| **R6** | 客戶貨源報告 **僅 Owner＋Admin**，每次生成可勾選欄位；AI 出約與回簽核對 **必須**在該貨源之 `ContractSlot` 內（`slotId`＋`contentRevisionId`）；**禁止跨貨源混條款** |
+
+> **工作坊 S5～S8 正文若仍寫「組／經理／聯繫請求／意向後才出約」＝歷史敘述，勿實作。**  
+> 本文件內凡 ~~刪除線~~ 或標「**廢止／不起用**」者，僅作對照，**不是**現行規則。
 
 ---
 
 ## 0. 一句話目標
 
-以**整個團隊的貨源與客戶管理**為主調：使用者登錄並持續維護**盤源／客源**，隨時寫入**狀況與文字備註**，整段歷史以**日誌**檢視並可**匯出 PDF**；系統依規格與交易條件自動撮合，必要時再走聯繫解鎖聯絡；使用者可為每一盤源自選欄位產出**給客戶看的產品報告 PDF**（含佣金、交易流程、規格等可選），並可為「貨所匹配之客／客所匹配之貨」產出**匹配列表 PDF** 以利營運。角色僅 **系統管理員（設定）** 與 **使用者（全權業務）**。
+以**整個團隊的貨源與客源管理**為主調：登錄並維護盤源／客源、持續寫入**狀況與備註**、整段歷史可檢視並匯出 **PDF**；依規格與交易條件自動**撮合**並可產匹配列表 PDF；貨源支援**多合約倉位**獨立編修；在**指定倉位內**完成 AI 出約與回簽核對；客戶貨源報告僅 Owner／Admin 且每次可選欄位。角色僅 **系統管理員** 與 **使用者**。**不做**聯繫解鎖／意向確認溝通流。
 
 ---
 
 ## 1. 背景與問題
 
-### 1.1 業務現況（假設／待確認）
+### 1.1 業務現況（假設）
 
-- 下游有多組銷售團隊，各自掌握貨源與客源。
-- 資訊分散在個人通訊軟體／試算表，跨組撮合靠口頭與運氣。
-- 需要「找得到匹配客／貨」，但**不能**讓其他組隨便看到完整客戶／聯絡明細。
+- 團隊多人各自掌握 GPU／AI 伺服器貨源與客源，資訊散落通訊軟體／試算表。  
+- 需要「找得到匹配客／貨」，但**不能**讓同事隨便看到完整聯絡／PII。  
+- 跟進過程需可追溯；對外介紹產品、對內開會需可產 PDF；書面合約需防回簽被偷偷改條款。
 
-### 1.2 本系統要解決的事
+### 1.2 系統要解決的事
 
-| 痛點 | 系統對應能力 |
-|------|-------------|
-| 貨客兩邊資料散落 | 統一登錄、歸屬到輸入帳號 |
-| 難以發現跨人機會 | 規格＋交易條件自動匹配 |
-| 跨組想合作但怕泄密 | 匹配結果先遮罩；經「聯繫請求」再揭露必要資訊 |
-| 組長要管自己人、不能管別人組 | 組別邊界 + 角色權限矩陣 |
-| 跟進過程無跡可查 | 每筆客／貨完整時間軸日誌＋附件；依權限瀏覽 |
+| 痛點 | 系統對應 |
+|------|----------|
+| 貨客資料散落 | 統一登錄，強制 `ownerUserId` |
+| 難以發現機會 | 規格＋交易條件自動匹配（軟計分） |
+| 聯絡隱私 | Owner／Admin 完整；其他 USER **僅非 PII**（R5） |
+| 跟進無跡 | 時間軸狀況＋備註＋附件＋VIEW；可匯出歷史 PDF |
+| 對外／營運文件 | 客戶貨源報告（R6）、匹配列表 PDF（R3） |
+| 多份合約混用風險 | 每貨源多 `ContractSlot`；出約／核對綁定 `slotId`（R4＋R6） |
+| 回簽被改 | 規則 diff＋OpenRouter 語意核對，對照凍結 canonical |
 
-### 1.3 與現有 deco_sys 的關係（**已確認：分專案**）
+### 1.3 與現有 deco_sys 的關係（**分專案 · 已確認**）
 
-現網 deco_sys 繼續服務財務／項目等既有功能，**本交易系統不嵌入、不掛插件、不共用執行期**。
-
-| 維度 | deco_sys（現網） | 電子零件交易（新專案） |
-|------|------------------|------------------------|
+| 維度 | deco_sys（現網） | 本交易系統（新專案） |
+|------|------------------|----------------------|
 | 倉庫 | 現有 repo | **新 repo**（名待定） |
 | 資料庫 | 現有 Postgres | **獨立** DB／連線 |
 | 帳號 | 現有 User／Session | **自有** User／Session（SSO 另案） |
 | 發佈 | 現有管線 | **獨立**部署 |
 | 耦合 | — | 第 1 期 **禁止**執行期依賴 |
 
-**可參考、不可依賴：** 團隊可沿用 Next.js + Prisma + Server Actions 等**經驗與風格**，但程式碼從新專案從頭建立。
+**可參考、不可依賴：** Next.js App Router、Prisma、Server Actions 等經驗與風格；程式碼於新專案從頭建立。
 
 ```text
 Browser → 新專案 App Router
@@ -77,71 +79,76 @@ Browser → 新專案 App Router
 
 ### 2.1 本期要做（In Scope）
 
-1. **兩角色：** 系統管理員（`SYS_ADMIN`）、使用者（`USER`）— **R2**  
-2. **不做銷售組／經理層**；業務能力不因組別再拆  
-3. 客源／貨源 CRUD（**使用者皆可建貨與建客**），強制記錄 `ownerUserId`  
-4. 客／貨撮合固定欄位：同事分類約 20 項；**客源寬鬆**、**貨源較具體**；AI 錄貨（文字／語音＋圖）後確認寫入  
-5. 新增貨源／客源後自動匹配；匹配清單支援**可選篩選**（A＋B 已同意）  
-6. 匹配結果清單（遮罩隱私）  
-7. ~~「要求聯繫／意向」工作流~~ → **R5 取消**  
-8. 每筆客／貨**狀況＋備註日誌**＋VIEW；**歷史日誌 PDF**（R3）  
-9. **客戶貨源資料報告 PDF**：僅 Owner＋Admin；每次生成可選展示欄位（R6）  
-10. **匹配列表 PDF**（貨↔客）（R3）  
-11. **貨源多合約倉位**獨立編修（R4）；客源多倉位 MVP 不做  
-12. **出約 AI**：在**該貨源倉位內**填買賣雙方＋依本倉位條款／附件生成（R6；不做電簽）  
-13. **回簽 AI 核對**：同挂該倉位 canonical（R4＋R6）  
-14. **系統管理員專責：** 帳號、篩選／字典、AI 模型等  
-15. Save Gate／完整度**欄位名單仍待定**（R2b）
+1. **兩角色：** `SYS_ADMIN`、`USER`（R2）  
+2. **不做**銷售組／經理層；業務能力不因組別再拆  
+3. 客源／貨源 CRUD（`USER` 皆可建），強制 `ownerUserId`  
+4. 貨源 **Save Gate**（基本規格／數量，欄位 **TBD**）＋允許其餘缺項儲存；全站標「資料不完整」（R2b）  
+5. 撮合約 20 項同事分類欄；客源寬鬆、貨源較具體；AI 錄貨（文字／語音＋圖）後確認寫入  
+6. 新增／更新後自動匹配；清單可再套用手動篩選  
+7. 匹配結果：他人僅非 PII 摘要（R5）  
+8. ~~聯繫請求／意向確認／聯繫解鎖~~ → **R5 廢止，不起用**  
+9. 狀況＋備註時間軸＋VIEW；**歷史日誌 PDF**（R3）  
+10. **客戶貨源資料報告 PDF**：僅 Owner＋Admin；每次可選欄位（R6）  
+11. **匹配列表 PDF**（貨↔客）（R3）  
+12. 貨源多 `ContractSlot` 獨立編修（R4）；客源多倉位 **MVP 不做**（R5）  
+13. **出約 AI**：嵌在該貨源倉位內；填買賣雙方＋依本倉位條款／附件生成（R6；不做電簽）  
+14. **回簽 AI 核對**：綁定同倉位 `slotId`＋`contentRevisionId`（R4＋R6）  
+15. Admin：帳號、字典／篩選、AI 模型開關、重建匹配、稽核  
 
 ### 2.2 明確不做（Out of Scope · 第 1～2 期）
 
 - 線上簽合同／電子簽名、金流／信用証開證流程本身  
 - 庫存 WMS、物流追蹤、報關文件自動生成  
 - 公開對外市集（無登入瀏覽）  
-- 自動把交易金額寫入現有公帳／私帳（可列第 3 期選配）  
-- AI 從 PDF 自動抽規格（可複用現有 OCR 能力，列第 2 期增強）  
-- WhatsApp 自動推播撮合（現有 WhatsApp worker 可列第 2～3 期）  
+- 自動寫入現有公帳／私帳  
+- ~~`SalesTeam`／組別隔離／本組經理~~  
+- ~~`ContactRequest`／`DealIntent`／「意向後才出約」~~  
+- WhatsApp 自動推播撮合（可列後期）  
+- AI 匹配可能性正式開啟（預留插件；第 2 期）  
 
 ### 2.3 用語對照
 
-| 業務用語 | 系統實體建議英文名 | 說明 |
-|----------|-------------------|------|
-| 客源 | `CustomerLead` | 買家／需求方資訊 |
-| 貨源／盤源 | `SupplyOffer` | 賣家／可供應資訊 |
-| 產品規格 | `ProductSpec` + `SpecAttribute` | 分類與屬性（如 Part No、封裝、電壓） |
-| 交易條件 | `TradeTerm` | LC／現金／預付等 |
-| 匹配結果 | `MatchHit` | 某盤對某客的配對分數與快照 |
-| ~~聯繫請求~~ | ~~`ContactRequest`~~ | **R5 不起用** |
-| 出約工作台 | `DealWorkspace`／`DealContract`（建議） | 使用者輸入買賣雙方最終資料＋AI 協助產約 |
-| 更新日誌／跟進紀錄 | `TradingTimelineEntry` | 狀況變更、文字備註、系統事件；可匯出歷史 PDF |
-| 日誌附件 | `TradingAttachment` | 規格單、報價等掛在某次更新 |
-| 客戶產品報告 | `SupplyClientReport`（建議） | 盤源對外 PDF；欄位勾選快照 |
-| 匹配列表匯出 | （產檔／工作任務） | 貨→客或客→貨匹配清單 PDF |
-| 貨源合約倉位 | `ContractSlot` | 多文件獨立編修（R4）；**客源多倉位 MVP 不做** |
-| （已取消）銷售組 | ~~`SalesTeam`~~ | **R2 不起用** |
+| 業務用語 | 系統實體 | 說明 |
+|----------|----------|------|
+| 客源 | `CustomerLead` | 買家／需求方 |
+| 貨源／盤源 | `SupplyOffer` | 賣家／可供應；含 `isIncomplete` |
+| 產品規格 | `ProductSpec`／`SpecAttribute`＋`specValues` Json | 分類與屬性 |
+| 交易條件 | `TradeTerm`／`TradeTermDict` | LC／現金／預付等 |
+| 匹配結果 | `MatchHit` | 分數、breakdown、快照 |
+| 出約工作台 | `DealWorkspace`／`DealContract` | **必須**挂在某 `ContractSlot` |
+| 回簽提交 | `SignedContractSubmission` | 挂 `slotId`＋對照 `contentRevisionId` |
+| 更新日誌 | `TradingTimelineEntry` | 狀況、備註、系統事件、VIEW |
+| 日誌附件 | `TradingAttachment` | 挂 timeline／主檔 |
+| 客戶貨源報告 | `SupplyClientReport` | 對外 PDF；`fieldSelectionJson` 快照 |
+| 貨源合約倉位 | `ContractSlot`＋`ContractSlotVersion` | 多倉位×每倉位多版（R4） |
+| ~~聯繫請求~~ | ~~`ContactRequest`~~ | **R5 廢止／不起用** |
+| ~~意向確認~~ | ~~`DealIntent`~~ | **R5 廢止／不起用** |
+| ~~銷售組~~ | ~~`SalesTeam`~~ | **R2 廢止／不起用** |
 
 ---
 
-## 3. 角色與權限（**R2＋R5 · 已鎖定**）
+## 3. 角色與權限（R2＋R5 · 已鎖定）
 
 ### 3.1 角色定義
 
 | 角色代碼 | 顯示名 | 說明 |
 |----------|--------|------|
-| `SYS_ADMIN` | 系統管理員 | **系統設定**：使用者帳號、篩選／字典參數、AI 模型與開關、重建匹配、稽核等 |
-| `USER` | 使用者 | **全權業務**：客／貨 CRUD、匹配、日誌、多類 PDF、貨源合約倉位、出約工作台、AI 錄貨／出約／回簽核對；**不可**進系統設定 |
+| `SYS_ADMIN` | 系統管理員 | **系統設定**：使用者帳號、篩選／字典、AI 模型與開關、重建匹配、稽核；可看全庫完整資料 |
+| `USER` | 使用者 | **全權業務**：客／貨 CRUD、匹配、日誌、多類 PDF、貨源倉位、倉位內出約／回簽核對、AI 錄貨；**不可**進系統設定 |
 
-> **廢止** `SALES_MANAGER`／`SALES_REP`／`SalesTeam`／`TradingMembership`／`ContactRequest`（MVP 不建或不起用）。
+> **廢止：** ~~`SALES_MANAGER`~~、~~`SALES_REP`~~、~~`SalesTeam`~~、~~`TradingMembership`~~、~~`ContactRequest`~~、~~`DealIntent`~~（MVP 不建或 schema 不起用）。
 
 ### 3.2 邊界規則（R5）
 
-1. 業務能力不因「組」再拆；凡 `USER` 能力相同。  
-2. **自己的**客／貨：完整（含 PII、合約正文、日誌、VIEW）。  
-3. **他人的**客／貨：僅**非 PII 詳情**（規格／數量／商務摘要等）；無電話／Email／完整聯絡／合約正文／INTERNAL 日誌。  
-4. **無**「聯繫同意解鎖 PII」。Admin 可稽核看完整。  
-5. 系統設定僅 `SYS_ADMIN`。
+1. 凡 `USER` 業務能力相同；**不以組拆權限**。  
+2. **自己的**客／貨：完整（含 PII、合約正文、日誌、VIEW、倉位）。  
+3. **他人的**客／貨：僅**非 PII**（見 §5.7 白名單）；無電話／Email／完整聯絡／合約正文／INTERNAL 日誌。  
+4. **無**「聯繫同意解鎖 PII」路徑。  
+5. 系統設定僅 `SYS_ADMIN`。  
+6. **客戶貨源報告：** 僅該貨 Owner 與 Admin（R6）。  
+7. **出約／回簽核對：** 僅在自己有權的貨源倉位內進行（通常 Owner；Admin 可稽核／支援）。
 
-### 3.3 權限矩陣（MVP · R5）
+### 3.3 權限矩陣（MVP）
 
 | 能力 | USER | SYS_ADMIN |
 |------|:----:|:---------:|
@@ -149,7 +156,7 @@ Browser → 新專案 App Router
 | 看自己完整明細＋時間軸＋VIEW | ✓ | ✓ |
 | 看他人**非 PII**詳情／匹配摘要 | ✓ | ✓ |
 | 看他人 PII／合約正文／INTERNAL | — | ✓ |
-| 聯繫請求／意向確認 | —（已取消） | — |
+| ~~聯繫請求／意向確認~~ | —（廢止） | — |
 | 在**自己貨源倉位**內出約／回簽核對 | ✓（Owner） | ✓ |
 | 為**自己的貨源**產客戶貨源報告（每次可選欄位） | ✓（Owner） | ✓ |
 | 為他人貨源產客戶報告 | — | ✓ |
@@ -160,182 +167,192 @@ Browser → 新專案 App Router
 
 ## 4. 核心業務流程
 
-### 4.1 登錄貨源 → 自動找客
+### 4.1 登錄貨源 → 匹配（無聯繫）
 
 ```text
-銷售員 A 新增 SupplyOffer
-  ├─ 填產品規格（類別、Part No、封裝、品牌、數量區間、交期…）
-  ├─ 填交易條件（可接受：LC / Cash / Prepaid / TT … 多選）
-  ├─ 系統寫入 ownerUserId = A
-  └─ 觸發 MatchingEngine.matchCustomers(offer)
-        ├─ 掃描全庫 ACTIVE CustomerLead
-        ├─ 規格相容 + 交易條件交集非空 → 產生 MatchHit
-        └─ 回傳排序清單給 A（客源摘要 + 所屬銷售員顯示名 + 匹配分）
-              └─ A 可對某筆按「要求聯繫」→ ContactRequest(PENDING)
+USER-A 新增／更新 SupplyOffer
+  ├─ Save Gate：基本設備規格與／或數量（欄位名單 TBD）→ 未過則不可存
+  ├─ 其餘欄位可缺 → isIncomplete=true → 全站標「資料不完整」
+  ├─ 可選：AI 錄貨（文字／語音＋規格圖 → 結構化欄位 → 人確認）
+  ├─ ownerUserId = A；寫 CREATED／FIELD_CHANGE 時間軸
+  └─ MatchingEngine.matchCustomers(offer)
+        ├─ 掃描 ACTIVE CustomerLead
+        ├─ 軟計分 → MatchHit（score + scoreBreakdown）
+        └─ A 見匹配清單（他人客源＝非 PII 摘要）
+              ※ 無「要求聯繫」；無 ContactRequest
 ```
 
-### 4.2 登錄客源 → 自動找貨（建議對稱）
+### 4.2 登錄客源 → 匹配
 
-對稱流程，避免只做單向導致資料半邊無回饋。MVP 可先做「貨找客」，「客找貨」同引擎複用，UI 第 1 期末或第 2 期初補齊。
+對稱流程：`matchSupplies(lead)`。MVP 貨→客與客→貨共用引擎；兩邊 UI 皆應提供。不完整貨源在客側匹配列表仍出現時，必須顯示「資料不完整」徽章（是否額外降分見 §12）。
 
-### 4.3 聯繫請求狀態機
+### 4.3 出約工作台（嵌在 ContractSlot · R6）
 
 ```text
-PENDING ──同意──► ACCEPTED ──（可選）──► DEAL_OPEN ──► DEAL_CLOSED
-   │                  │
-   ├──拒絕──► REJECTED │
-   ├──取消──► CANCELLED│
-   └──逾時──► EXPIRED  └──撤回同意──► REVOKED（第 2 期）
+SupplyOffer（本筆貨源）
+  └─ ContractSlot（本倉位 · 唯一條款來源）
+       ├─ ContractSlotVersion（isCurrent 正文／附件／OCR）
+       ├─ 使用者填寫最終買方／賣方資料與交易條件
+       ├─ AI 出約協助（OpenRouter · AI_MODEL_CONTRACT）
+       │     ※ 僅讀本 slot 正文＋附件；禁止拉其他貨源／其他 slot
+       ├─ 人工審核草稿 → 匯出簽署版 PDF
+       └─ 凍結 DealContract：canonicalBodyText、canonicalPdfHash、
+            contentRevisionId、exportedAt、slotId、supplyOfferId
 ```
-
-**ACCEPTED 後揭露規則（建議）：**
-
-- 雙方互見：對方**負責人**顯示名與聯絡方式（主檔／UserProfile）；聯繫 PENDING 預設 **40 天**逾時（S5-1.0）  
-- 客源／貨源的**商業必要欄位**（公司名可選遮罩等級見 §5.4）  
-- **不**自動揭露：個人證件、私帳、他組無關資料  
-
-### 4.4 通知（MVP）
-
-- 站內通知表 `TradingNotification` + 頂欄紅點  
-- Email（可複用 Resend）可選  
-- WhatsApp 推播列後期  
-
-### 4.5 客源／貨源完整更新日誌（地產式跟進時間軸）
-
-對齊地產 CRM「每一個盤源／客人都有更新日子」的做法：每一筆 `CustomerLead`／`SupplyOffer` 都有一條**不可刪改主軸的時間軸**（可標註作廢，但不物理抹除），記錄「誰在何時做了什麼、改了什麼、附了什麼文件、**誰曾進入瀏覽**」。
-
-#### 4.5.1 會寫入日誌的事件類型
-
-| eventType | 觸發時機 | 主要內容 |
-|-----------|----------|----------|
-| `CREATED` | 新建客／貨 | 初始欄位快照 |
-| `FIELD_CHANGE` | 編輯標題、規格、價格、數量、交易條件等 | `diff`：before／after（欄位級） |
-| `STATUS_CHANGE` | ACTIVE↔PAUSED／CLOSED／ARCHIVED | 舊／新狀態＋原因備註 |
-| `NOTE` | 人工跟進備註（電話、會面、報價進度） | 正文＋可選附件 |
-| `ATTACHMENT` | 單獨上傳文件（規格書、報價單、LC 影本等） | 檔名、類型、大小 |
-| **`VIEW`** | **成功打開詳情（盤源／客源頁）** | **瀏覽者、時間、來源路徑（匹配入口／本組／Admin／聯繫後）；可含次數累計** |
-| `MATCH_REFRESH` | 匹配重算產生／失效命中 | 摘要分數變化（可精簡） |
-| `CONTACT_REQUEST` | 發起／同意／拒絕聯繫 | 狀態與對方顯示名（敏感欄位仍受可見性約束） |
-| `OWNER_TRANSFER` | 移交歸屬（Admin／經理，第 2 期） | 舊／新 owner |
-| `SYSTEM` | 逾時、自動封存等 | 系統說明 |
-
-#### 4.5.2 寫入規則（硬性）
-
-1. **所有寫入必須走同一 helper**（如 `appendTimelineEntry`），禁止業務 action 直接改主檔卻不寫日誌。  
-2. **CRUD 與日誌同事務**：主檔更新成功 ↔ 至少一筆 timeline；失敗則整筆回滾。  
-3. **欄位變更必帶 structured diff**（JSON），UI 可渲染「價格 1.2→1.0」「交易條件 +LC」。  
-4. **附件綁定 entry**（亦可同時關聯主檔），下載權限與該 entry／主檔可見性一致。  
-5. **禁止物理刪除** timeline（MVP）；僅 Admin 可 `voided=true` 並留 void 原因。  
-6. **「最後更新」展示**：列表顯示 `lastTimelineAt`／最後一筆 NOTE 或 FIELD_CHANGE 摘要，類似地產盤源的「最後跟進日」；**VIEW 預設不刷新「最後跟進日」**（避免僅被別人點開就顯得「有跟進」）。  
-
-#### 4.5.2b 瀏覽足跡（`VIEW`）專規
-
-目標：Owner／本組經理／Admin 能清楚知道**誰曾經進入瀏覽過此盤或此客人**（含組內同事、經聯繫同意後的對方、管理員抽查等）。
 
 | 規則 | 說明 |
 |------|------|
-| 觸發點 | `getSupplyOffer`／`getCustomerLead`（或詳情 Server Component 載入）在**權限校驗通過且回傳成功**後呼叫 `recordSubjectView` |
-| 不觸發 | 僅出現在匹配摘要列表、未點進詳情；下載附件另記（可掛在既有 ATTACHMENT／另加 `ATTACHMENT_DOWNLOAD` 第 2 期） |
-| 去重／防刷 | 同一 `actorUserId + subject` 在 **去重窗口**（建議 30 分鐘，可配置）內：不新增第二筆，改更新該窗口內 entry 的 `viewCount`／`lastViewedAt`（寫在 `diff` 或專用 Json meta） |
-| Owner 自己打開 | **預設仍記錄**（經理可看到組員是否有回看）；若嫌噪可改「跳過 owner 自瀏覽」（見 §12） |
-| 可見性 | **固定 `INTERNAL`**；聯繫已同意之對方**看不到**誰瀏覽過（避免反偵察／尷尬）；瀏覽者本人亦不必在對方日誌暴露 |
-| 防遞迴 | 寫入／合併 `VIEW` 本身不再觸發新的 VIEW；同一頁面 session 內切 Tab「更新日誌」不重複記 |
-| 展示 | 時間軸顯示：「張三 瀏覽了詳情（來自匹配／本組／Admin）· 本窗口共 N 次」；可篩選「僅瀏覽」 |
-| 高流量備援 | 若 VIEW 量過大，第 2 期可拆 `TradingViewEvent` 明細表，時間軸只留每日彙總；**MVP 先合併進 timeline + 去重窗口** |
+| 入口 | `/supplies/[id]/slots/[slotId]`（工作台嵌於此） |
+| 隔離鍵 | `supplyOfferId`＋`slotId`；出約／核對 API 必須帶兩者 |
+| 禁止 | 全域跨貨源出約台；跨 slot 默認合併條款；~~「意向確認後才可出約」~~ |
+| 電簽 | **不做**；簽署在系統外完成 |
 
-#### 4.5.3 依權限瀏覽歷史（可見性）
+### 4.4 回簽 AI 核對流程（綁定 slotId）
+
+```text
+① 出約定稿 → 凍結本倉位 contentRevisionId
+② 系統外簽署
+③ 上傳回簽檔 → SignedContractSubmission(slotId, contentRevisionId, …)
+④ 抽取文字（PDF 文字層優先；否則 OCR）
+⑤ 雙軌比對：
+     A. 規則／diff：正規化後段落對齊＋金額／日期／條款編號
+     B. OpenRouter（AI_MODEL_CONTRACT_VERIFY）→ 嚴格 JSON
+        missingClauses[] / alteredClauses[] / addedClauses[] /
+        numberMismatches[] / riskLevel / summary / evidenceQuotes[]
+⑥ UI：並排高亮；人工「確認無重大差異／有問題／需重簽」
+⑦ 寫時間軸 CONTRACT_VERIFY；永不自動改 canonical、不自動標「已生效」
+```
+
+| 項 | 規格 |
+|----|------|
+| Canonical | 「送簽／匯出簽署版」即凍結；之後改草稿＝新 revision |
+| 對照鍵 | **必須** `slotId`＋`contentRevisionId`；未指定則拒絕 |
+| 失敗降級 | 無 key／OCR 失敗 → 人工並排＋純文字 diff；標「AI 未跑」 |
+| 權限 | 回簽檔與報告：Owner／Admin（相關方可讀時仍走伺服器投影） |
+
+### 4.5 時間軸日誌
+
+對齊地產 CRM：每筆 `CustomerLead`／`SupplyOffer` 一條**不可物理刪除**的時間軸。
+
+#### 4.5.1 事件類型（現行）
+
+| eventType | 觸發 | 內容 |
+|-----------|------|------|
+| `CREATED` | 新建 | 初始快照 |
+| `FIELD_CHANGE` | 編輯 | 欄位級 before／after |
+| `STATUS_CHANGE` | ACTIVE↔PAUSED／CLOSED／ARCHIVED | 舊／新＋原因 |
+| `NOTE` | 人工狀況／備註 | 正文＋可選附件 |
+| `ATTACHMENT` | 上傳文件 | 檔名、類型、大小 |
+| `VIEW` | 詳情成功載入 | 瀏覽者、來源、去重窗口內次數 |
+| `MATCH_REFRESH` | 匹配重算 | 分數摘要 |
+| `CONTRACT_SLOT` | 倉位新建／換版／匯出 | slotId、revision |
+| `CONTRACT_VERIFY` | 回簽核對完成／人工裁定 | 風險等級摘要 |
+| `OWNER_TRANSFER` | 移交（可第 2 期） | 舊／新 owner |
+| `SYSTEM` | 自動封存等 | 系統說明 |
+| ~~`CONTACT_REQUEST`~~ | — | **廢止**；若歷史種子殘留僅作只讀／忽略 |
+
+#### 4.5.2 寫入硬性規則
+
+1. 一律經 `appendTimelineEntry`；主檔更新與 timeline **同事務**。  
+2. 欄位變更必帶 structured `diff` JSON。  
+3. 附件綁 entry；下載重跑權限。  
+4. MVP **禁止物理刪除**；僅 Admin 可 `voided=true`。  
+5. 列表「最後跟進」用 `lastTimelineAt`（NOTE／FIELD_CHANGE／STATUS_CHANGE）；**VIEW 不刷新**最後跟進日。
+
+#### 4.5.3 VIEW 專規（R5）
+
+| 規則 | 說明 |
+|------|------|
+| 觸發 | `getSupplyOffer`／`getCustomerLead` 權限通過且回傳成功後 `recordSubjectView` |
+| 不觸發 | 僅匹配列表摘要、未進詳情 |
+| 去重 | 同 `actorUserId + subject` **30 分鐘**窗口內合併 `viewCount`／`lastViewedAt` |
+| 可見性 | **固定 `INTERNAL`**；**僅 Owner＋Admin** 可見 VIEW 列表 |
+| 廢止 | ~~本組經理看 VIEW~~、~~聯繫對方看足跡~~ — 不起用 |
+| 防遞迴 | 寫 VIEW 不再觸發 VIEW |
+
+#### 4.5.4 時間軸可見性
 
 | 瀏覽者 | 可見範圍 |
 |--------|----------|
-| Owner | 該筆**完整**時間軸＋全部附件＋完整 diff＋**全部 VIEW 足跡** |
-| 本組經理 | 同 Owner（本組成員的客／貨） |
-| 系統管理員 | 全庫完整時間軸（含 VIEW） |
-| 聯繫已同意之對方 | 僅 **PUBLIC／SHARED** 級事件摘要（例如狀態變為 CLOSED、公開備註）；**不含**內部 NOTE、完整聯絡 diff、未分享附件、**不含 VIEW 足跡** |
-| 匹配清單訪客／他組未授權 | **不可**打開時間軸；最多見列表上的「N 日前有更新」這類非敏感 meta |
-| 他組經理（無關） | 同未授權 |
+| Owner | 完整時間軸＋附件＋diff＋VIEW |
+| SYS_ADMIN | 全庫完整（稽核） |
+| 其他 USER | **不可**開他人完整時間軸；最多見列表「N 日前有更新」非敏感 meta |
+| ~~聯繫已同意對方／本組經理~~ | **不起用** |
 
-> **建議決策：** 內部跟進 NOTE 預設 `visibility = INTERNAL`；owner 可將單條標為 `SHARED`，聯繫同意後對方才看得到該條。附件同理可標 INTERNAL／SHARED。`VIEW` 一律 INTERNAL。
+> 內部 NOTE 預設 `visibility = INTERNAL`。MVP 無「解鎖後 SHARED 給對方」路徑；`SHARED` 枚舉可留 schema，UI 不起用跨人分享。
 
-#### 4.5.4 詳情頁 UI（建議）
+#### 4.5.5 詳情頁 UI
 
-詳情頁固定兩個主 Tab（或左右欄）：
+1. **概要** — 規格、條件、匹配、倉位列表、「資料不完整」徽章  
+2. **更新日誌** — 時間軸；篩選：備註／變更／文件／合約／瀏覽  
+3. **合約與文件** — `ContractSlot` 列表 → 進單一倉位  
 
-1. **概要** — 當前規格、條件、匹配、聯繫  
-2. **更新日誌** — 由新到舊的時間軸：日期、操作者、事件類型 Pill、diff／正文、附件縮圖／下載、**瀏覽足跡**  
+### 4.6 通知（站內可選）
 
-支援篩選：僅備註／僅變更／僅文件／僅聯繫相關／**僅瀏覽**。  
-可選次要區塊「最近瀏覽者」：去重後的最近 N 位（僅 Owner／經理／Admin）。
+- MVP：可選 `TradingNotification`＋頂欄紅點（匹配刷新、回簽核對完成、Admin 系統公告）  
+- **不做**聯繫請求通知  
+- Email／WhatsApp 列後期  
 
 ---
 
 ## 5. 資料模型設計（Prisma 草案）
 
-> 實際欄位可在實作時微調；以下足夠開工建 migration。
+> 欄位可微調；以下足夠開工 migration。**禁止**引入 `SalesTeam`／`ContactRequest`／`DealIntent` 為現行路徑。
 
-### 5.1 組織與角色
+### 5.1 使用者角色
 
 ```prisma
-enum TradingRole {
-  SYS_ADMIN      // 通常與 User.isAdmin 同步，可不單獨存於 membership
-  SALES_MANAGER
-  SALES_REP
+enum AppRole {
+  SYS_ADMIN
+  USER
 }
 
-model SalesTeam {
-  id          String   @id @default(uuid())
-  name        String
-  code        String?  @unique
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  name         String?
+  role         AppRole  @default(USER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-  memberships TradingMembership[]
-}
-
-model TradingMembership {
-  id        String      @id @default(uuid())
-  userId    String
-  teamId    String?
-  role      TradingRole // SALES_MANAGER | SALES_REP
-  isActive  Boolean     @default(true)
-  createdAt DateTime    @default(now())
-  updatedAt DateTime    @updatedAt
-
-  user User      @relation(fields: [userId], references: [id])
-  team SalesTeam? @relation(fields: [teamId], references: [id])
-
-  @@unique([userId]) // MVP：一人一組一角色
-  @@index([teamId, role])
+  ownedLeads   CustomerLead[]
+  ownedOffers  SupplyOffer[]
+  timelineActs TradingTimelineEntry[] @relation("TimelineActor")
+  // …其他關係依實作補齊
 }
 ```
+
+> `User.role` 僅 `SYS_ADMIN | USER`。不建 ~~`SalesTeam`~~、~~`TradingMembership`~~、~~`TradingRole`~~。
 
 ### 5.2 字典：規格與交易條件
 
 ```prisma
 model SpecCategory {
-  id       String @id @default(uuid())
-  nameZh   String
-  nameEn   String?
-  sortOrder Int   @default(0)
+  id        String @id @default(uuid())
+  nameZh    String
+  nameEn    String?
+  sortOrder Int    @default(0)
   attributes SpecAttribute[]
 }
 
 model SpecAttribute {
-  id           String @id @default(uuid())
-  categoryId   String
-  key          String   // e.g. partNumber, package, voltage
-  labelZh      String
-  labelEn      String?
-  valueType    String   // TEXT | NUMBER | ENUM | RANGE
-  enumOptions  Json?    // for ENUM
-  isRequired   Boolean  @default(false)
-  isMatchKey   Boolean  @default(true) // 是否參與匹配
-  sortOrder    Int      @default(0)
+  id          String  @id @default(uuid())
+  categoryId  String
+  key         String  // e.g. brand, model, formFactor, gpuModel
+  labelZh     String
+  labelEn     String?
+  valueType   String  // TEXT | NUMBER | ENUM | RANGE
+  enumOptions Json?
+  isRequired  Boolean @default(false) // 字典提示；Save Gate 另表
+  isMatchKey  Boolean @default(true)
+  sortOrder   Int     @default(0)
+  category    SpecCategory @relation(fields: [categoryId], references: [id])
 }
 
 model TradeTermDict {
   id        String  @id @default(uuid())
-  code      String  @unique // LC | CASH | PREPAID | TT | OA
+  code      String  @unique // LC | CASH | PREPAID | TT | OA | MIXED
   labelZh   String
   labelEn   String?
   isActive  Boolean @default(true)
@@ -356,10 +373,9 @@ enum LeadStatus {
 model CustomerLead {
   id              String     @id @default(uuid())
   ownerUserId     String
-  teamId          String?    // 冗餘快取，便於組權限查詢
   status          LeadStatus @default(ACTIVE)
-  title           String     // 短標題，匹配清單顯示
-  companyName     String?    // 敏感：依可見性規則
+  title           String
+  companyName     String?    // PII／敏感：依可見性
   contactName     String?
   contactPhone    String?
   contactEmail    String?
@@ -367,57 +383,61 @@ model CustomerLead {
   quantityMax     Float?
   targetPrice     Float?
   currency        String     @default("USD")
-  note            String?
-  // 規格以 JSON 存屬性 map；亦可正規化到 LeadSpecValue 表
-  specValues      Json
-  tradeTermCodes  String[]   // ["LC","TT"]
-  /** 冗餘：最後一筆有效 timeline 時間，便於列表「最後跟進」排序 */
-  lastTimelineAt  DateTime?
-  createdAt       DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
-
-  owner User @relation(...)
-  timelineEntries TradingTimelineEntry[]
-  @@index([status, updatedAt])
-  @@index([ownerUserId])
-  @@index([teamId])
-  @@index([lastTimelineAt])
-}
-
-model SupplyOffer {
-  id              String     @id @default(uuid())
-  ownerUserId     String
-  teamId          String?
-  status          LeadStatus @default(ACTIVE)
-  title           String
-  supplierName    String?
-  contactName     String?
-  contactPhone    String?
-  contactEmail    String?
-  quantityAvailable Float?
-  unitPrice       Float?
-  currency        String     @default("USD")
-  leadTimeDays    Int?
-  note            String?
+  note            String?    // 內部
   specValues      Json
   tradeTermCodes  String[]
   lastTimelineAt  DateTime?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
-  owner User @relation(...)
+  owner           User @relation(fields: [ownerUserId], references: [id])
   timelineEntries TradingTimelineEntry[]
+  matchHits       MatchHit[]
+
   @@index([status, updatedAt])
   @@index([ownerUserId])
-  @@index([teamId])
+  @@index([lastTimelineAt])
+}
+
+model SupplyOffer {
+  id                 String     @id @default(uuid())
+  ownerUserId        String
+  status             LeadStatus @default(ACTIVE)
+  title              String
+  supplierName       String?
+  contactName        String?
+  contactPhone       String?
+  contactEmail       String?
+  quantityAvailable  Float?
+  unitPrice          Float?
+  currency           String     @default("USD")
+  leadTimeDays       Int?
+  note               String?
+  specValues         Json
+  tradeTermCodes     String[]
+  /** R2b：Save Gate 已過但完整度未達 → true；全站徽章「資料不完整」 */
+  isIncomplete       Boolean    @default(false)
+  missingFields      String[]   @default([])
+  lastTimelineAt     DateTime?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  owner              User @relation(fields: [ownerUserId], references: [id])
+  timelineEntries    TradingTimelineEntry[]
+  matchHits          MatchHit[]
+  contractSlots      ContractSlot[]
+  clientReports      SupplyClientReport[]
+
+  @@index([status, updatedAt])
+  @@index([ownerUserId])
+  @@index([isIncomplete])
   @@index([lastTimelineAt])
 }
 ```
 
-**為何 `specValues` 先用 Json：**  
-電子零件屬性多變；MVP 用字典定義 + JSON 值，匹配引擎讀 `isMatchKey` 屬性比對。若查詢效能不足，第 2 期再拆 `LeadSpecValue(leadId, attrKey, valueNormalized)` 並加 GIN／B-tree 索引。
+**`specValues` 用 Json：** MVP 字典定義＋JSON 值；效能不足再拆正規化表。
 
-### 5.4 更新日誌與附件（地產式時間軸）
+### 5.4 時間軸與附件
 
 ```prisma
 enum TimelineEventType {
@@ -426,44 +446,43 @@ enum TimelineEventType {
   STATUS_CHANGE
   NOTE
   ATTACHMENT
-  VIEW            // 誰進入瀏覽過此盤／此客（INTERNAL；去重窗口內累計次數）
+  VIEW
   MATCH_REFRESH
-  CONTACT_REQUEST
+  CONTRACT_SLOT
+  CONTRACT_VERIFY
   OWNER_TRANSFER
   SYSTEM
+  // CONTACT_REQUEST — 廢止，勿加入現行 enum 或永不寫入
 }
 
 enum TimelineVisibility {
-  INTERNAL  // 僅 owner／本組經理／Admin
-  SHARED    // 聯繫已同意之對方亦可見（摘要規則仍可再裁剪）
-  PUBLIC    // 預留給未來更廣分享；MVP 少用
+  INTERNAL
+  SHARED   // schema 預留；MVP 跨人分享不起用
+  PUBLIC
 }
 
 model TradingTimelineEntry {
-  id              String             @id @default(uuid())
-  /** CUSTOMER_LEAD | SUPPLY_OFFER */
-  subjectType     String
-  customerLeadId  String?
-  supplyOfferId   String?
-  eventType       TimelineEventType
-  visibility      TimelineVisibility @default(INTERNAL)
-  title           String?            // 短標，如「更新單價」「電話跟進」「瀏覽詳情」
-  body            String?            // NOTE／說明
-  /** 欄位級 diff：[{ field, before, after }]；VIEW 可用 meta：{ viewCount, lastViewedAt, source } */
-  diff            Json?
-  /** 關聯聯絡請求、匹配等可選外鍵（字串 id 即可） */
+  id                String             @id @default(uuid())
+  subjectType       String             // CUSTOMER_LEAD | SUPPLY_OFFER
+  customerLeadId    String?
+  supplyOfferId     String?
+  eventType         TimelineEventType
+  visibility        TimelineVisibility @default(INTERNAL)
+  title             String?
+  body              String?
+  diff              Json?              // VIEW meta: { viewCount, lastViewedAt, source }
   relatedEntityType String?
   relatedEntityId   String?
-  voided          Boolean            @default(false)
-  voidedAt        DateTime?
-  voidedByUserId  String?
-  voidReason      String?
-  actorUserId     String
-  createdAt       DateTime           @default(now())
+  voided            Boolean            @default(false)
+  voidedAt          DateTime?
+  voidedByUserId    String?
+  voidReason        String?
+  actorUserId       String
+  createdAt         DateTime           @default(now())
 
   customerLead CustomerLead? @relation(fields: [customerLeadId], references: [id], onDelete: Cascade)
   supplyOffer  SupplyOffer?  @relation(fields: [supplyOfferId], references: [id], onDelete: Cascade)
-  actor        User          @relation(...)
+  actor        User          @relation("TimelineActor", fields: [actorUserId], references: [id])
   attachments  TradingAttachment[]
 
   @@index([customerLeadId, createdAt])
@@ -475,9 +494,9 @@ model TradingTimelineEntry {
 model TradingAttachment {
   id             String   @id @default(uuid())
   timelineId     String
-  /** 亦可冗餘掛主檔，方便「全部文件」聚合視圖 */
   customerLeadId String?
   supplyOfferId  String?
+  contractSlotId String?
   fileUrl        String
   fileName       String
   mimeType       String?
@@ -486,242 +505,393 @@ model TradingAttachment {
   uploadedById   String
   createdAt      DateTime @default(now())
 
-  timeline   TradingTimelineEntry @relation(fields: [timelineId], references: [id], onDelete: Cascade)
-  uploadedBy User @relation(...)
+  timeline TradingTimelineEntry @relation(fields: [timelineId], references: [id], onDelete: Cascade)
 
   @@index([timelineId])
   @@index([customerLeadId])
   @@index([supplyOfferId])
+  @@index([contractSlotId])
 }
 ```
 
-> 亦可評估複用現有全域 `Attachment` 並加 `tradingTimelineId`；若欄位已過載，獨立 `TradingAttachment` 更清晰。MVP 建議**獨立表**，下載走 trading 專用 action 以強制可見性。
-
-### 5.5 匹配與聯繫
+### 5.5 匹配
 
 ```prisma
 model MatchHit {
-  id              String   @id @default(uuid())
-  supplyOfferId   String
-  customerLeadId  String
-  score           Float    // 0~100
-  scoreBreakdown  Json     // 各維度得分，便於 UI 解釋
+  id               String   @id @default(uuid())
+  supplyOfferId    String
+  customerLeadId   String
+  score            Float    // 0~100 combined
+  scoreBreakdown   Json
+  aiScore          Float?   // 第 2 期
+  aiRationale      String?
+  scorerVersion    String?
   matchedTermCodes String[]
-  createdAt       DateTime @default(now())
-  // 任一方資料更新後可標記 stale，背景重算
-  isStale         Boolean  @default(false)
+  isStale          Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  supplyOffer  SupplyOffer  @relation(fields: [supplyOfferId], references: [id], onDelete: Cascade)
+  customerLead CustomerLead @relation(fields: [customerLeadId], references: [id], onDelete: Cascade)
 
   @@unique([supplyOfferId, customerLeadId])
   @@index([supplyOfferId, score])
   @@index([customerLeadId, score])
 }
+```
 
-enum ContactRequestStatus {
-  PENDING
-  ACCEPTED
-  REJECTED
-  CANCELLED
-  EXPIRED
+> **不起用：** ~~`ContactRequest`~~、~~`DealIntent`~~。若 DB 誤建，遷移中刪除或永不掛路由／action。
+
+### 5.6 合約倉位、出約、回簽、客戶報告
+
+```prisma
+enum ContractSlotKind {
+  PRIMARY_CONTRACT
+  SUPPLEMENT
+  WARRANTY
+  QUOTE_ATTACHMENT
+  ATTACHMENT
+  OTHER
 }
 
-model ContactRequest {
-  id               String               @id @default(uuid())
-  matchHitId       String?
-  supplyOfferId    String
-  customerLeadId   String
-  requesterUserId  String
-  recipientUserId  String               // 通常為客源 owner（貨找客情境）
-  message          String?
-  status           ContactRequestStatus @default(PENDING)
-  respondedAt      DateTime?
-  responseNote     String?
-  expiresAt        DateTime?
-  createdAt        DateTime             @default(now())
-  updatedAt        DateTime             @updatedAt
+model ContractSlot {
+  id             String          @id @default(uuid())
+  supplyOfferId  String
+  title          String
+  kind           ContractSlotKind @default(PRIMARY_CONTRACT)
+  sortOrder      Int             @default(0)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 
-  @@index([recipientUserId, status])
-  @@index([requesterUserId, status])
+  supplyOffer SupplyOffer @relation(fields: [supplyOfferId], references: [id], onDelete: Cascade)
+  versions    ContractSlotVersion[]
+  deals       DealContract[]
+  signedSubs  SignedContractSubmission[]
+
+  @@index([supplyOfferId, sortOrder])
+}
+
+model ContractSlotVersion {
+  id           String   @id @default(uuid())
+  slotId       String
+  revision     Int
+  isCurrent    Boolean  @default(true)
+  bodyText     String?
+  ocrRaw       String?
+  fileUrl      String?
+  fileName     String?
+  createdById  String
+  createdAt    DateTime @default(now())
+
+  slot ContractSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+
+  @@unique([slotId, revision])
+  @@index([slotId, isCurrent])
+}
+
+model DealContract {
+  id                 String   @id @default(uuid())
+  supplyOfferId      String
+  slotId             String
+  contentRevisionId  String   // 對應凍結時之版本／內容指紋 id
+  buyerPartyJson     Json     // 使用者填寫之買方最終資料
+  sellerPartyJson    Json
+  termsJson          Json?
+  draftBodyText      String?
+  canonicalBodyText  String?  // 送簽凍結
+  canonicalPdfHash   String?
+  canonicalPdfUrl    String?
+  exportedAt         DateTime?
+  createdById        String
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  slot ContractSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+
+  @@index([supplyOfferId, slotId])
+  @@index([slotId, contentRevisionId])
+}
+
+model SignedContractSubmission {
+  id                 String   @id @default(uuid())
+  supplyOfferId      String
+  slotId             String
+  contentRevisionId  String   // 必須對照凍結版
+  dealContractId     String?
+  fileUrl            String
+  fileName           String
+  extractedText      String?
+  ruleDiffJson       Json?
+  aiReportJson       Json?
+  riskLevel          String?  // LOW | MEDIUM | HIGH
+  humanDecision      String?  // OK | ISSUE | RESIGN | PENDING
+  aiRan              Boolean  @default(false)
+  uploadedById       String
+  createdAt          DateTime @default(now())
+
+  slot ContractSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+
+  @@index([slotId, contentRevisionId])
+  @@index([supplyOfferId])
+}
+
+model SupplyClientReport {
+  id                 String   @id @default(uuid())
+  supplyOfferId      String
+  createdById        String
+  fieldSelectionJson Json     // 本次勾選欄位快照
+  pdfUrl             String?
+  createdAt          DateTime @default(now())
+
+  supplyOffer SupplyOffer @relation(fields: [supplyOfferId], references: [id], onDelete: Cascade)
+
+  @@index([supplyOfferId, createdAt])
 }
 ```
 
-### 5.6 可見性分層（欄位級）
+**客戶報告可勾選欄位組（建議）：** `product_specs`、`trade_flow`、`commission`、`payment_terms`、`qty_spot_future`、`delivery_region`、`price`、`custom_blurb`。Admin 可維護「可對外欄位」定義。
 
-| 欄位群 | 公開匹配摘要 | Owner／本組經理 | 聯繫已同意雙方 | Admin |
-|--------|:------------:|:---------------:|:--------------:|:-----:|
-| title、類別、關鍵規格、數量區間、幣種、交易條件交集 | ✓ | ✓ | ✓ | ✓ |
-| 公司／供應商名 | 遮罩或僅首字 | ✓ | ✓（可配置） | ✓ |
-| 聯絡人／電話／Email | — | ✓ | ✓ | ✓ |
-| 內部備註 note | — | ✓ | —（預設） | ✓ |
-| 所屬銷售員顯示名 | ✓ | ✓ | ✓ | ✓ |
-| 所屬組名 | 可選 | ✓ | ✓ | ✓ |
-| **完整更新日誌＋INTERNAL 附件** | — | ✓ | — | ✓ |
-| **VIEW 瀏覽足跡** | — | ✓ | — | ✓ |
-| **SHARED／公開級日誌摘要＋SHARED 附件** | — | ✓ | ✓ | ✓ |
-| **列表「最後跟進日」meta** | 可選（無正文） | ✓ | ✓ | ✓ |
+### 5.7 可見性助手（欄位級 · R5）
+
+**規則：** Owner 或 `SYS_ADMIN` → 完整物件；其他 `USER` → 僅非 PII 白名單投影。匹配列表／匹配 PDF／非 Owner 詳情共用同一 helper（如 `projectLeadForViewer`／`projectOfferForViewer`）。
+
+#### 建議非 PII 白名單（其他 USER 可見）
+
+| 實體 | 建議可見欄位 |
+|------|----------------|
+| 共用 | `id`、`title`、`status`、`currency`、`tradeTermCodes`、關鍵 `specValues`（品牌／型號／形態／GPU／數量相關公開規格）、數量區間摘要、`unitPrice`／`targetPrice`（若產品定為商務摘要）、`leadTimeDays`、`score`／`scoreBreakdown`（匹配場景）、`isIncomplete`／「資料不完整」、`ownerDisplayName`（顯示名，非電話）、`updatedAt`／`lastTimelineAt`（僅日期 meta） |
+| 貨源額外 | `quantityAvailable`（可）、公開規格摘要 |
+| 客源額外 | `quantityMin`／`quantityMax`（可） |
+
+#### 明確禁止回傳（其他 USER）
+
+`contactName`、`contactPhone`、`contactEmail`、完整地址、內部 `note`、合約正文／`canonicalBodyText`、倉位全文、INTERNAL 時間軸與附件、VIEW 足跡、未遮罩之完整 `companyName`／`supplierName`（遮罩等級見 §12）、任何可還原 PII 的原始上傳。
+
+| 欄位群 | 匹配摘要／其他 USER | Owner | Admin |
+|--------|:------------------:|:-----:|:-----:|
+| 標題、關鍵規格、數量摘要、幣種、條件交集、分數、資料不完整 | ✓ | ✓ | ✓ |
+| 公司／供應商名 | 依 §12 遮罩 | ✓ | ✓ |
+| 聯絡人／電話／Email | — | ✓ | ✓ |
+| 內部備註、合約正文、INTERNAL 日誌、VIEW | — | ✓ | ✓ |
 
 ---
 
-## 6. 匹配引擎設計
+## 6. 匹配引擎
 
 ### 6.1 設計原則
 
-- **可解釋：** 每筆 MatchHit 帶 `scoreBreakdown`，UI 顯示「為何匹配」。  
-- **可配置：** 哪些屬性必匹配、哪些加分，由字典 `isMatchKey` + 權重表控制。  
-- **可升級：** MVP＝規則 `MatchScorer`；預留欄位與插件介面，第 2 期可加 **AI 匹配可能性**（不阻塞主路徑）。  
-- **同步優先：** 單筆新增／更新時同步計算；全量重算用背景 job（可先 Admin 手動「重建匹配」）。  
+- **可解釋：** 每筆 `MatchHit` 帶 `scoreBreakdown`。  
+- **可配置：** `isMatchKey`＋權重表由 Admin 字典控制。  
+- **可升級：** MVP＝規則 `RuleScorer`；介面 `MatchScorer`；第 2 期可掛 AI（不阻塞主路徑）。  
+- **同步優先：** 單筆寫入同步計算；全量重算＝Admin「重建匹配」。  
+- **無同組加成：** 已廢止銷售組；**不**實作 ~~同組加成~~。
 
-### 6.2 建議計分（MVP 權重，可調）
+### 6.2 MVP 計分（可調）
 
 | 維度 | 權重 | 規則 |
 |------|------|------|
-| 硬過濾：狀態 ACTIVE | — | **MVP 唯一硬條件**；非 ACTIVE 不匹配 |
-| 型號／品牌／形態等 | 高 | **軟計分**（不命中該維 0 分，不踢出清單）；多範疇興趣靠客多選＋**手動篩選**收窄 |
-| 付款／幣種 | 中 | 發現階段軟；**出約階段可硬擋** |
-| 數量區間 | 中 | 相交加分；不相交大降分仍可進清單 |
-| 交期／價格／地區 | 低 | 軟性加分／降分 |
-| 同組加成（可選） | 低 | 同組優先但不獨佔 |
+| 硬過濾：狀態 ACTIVE | — | **唯一硬條件**；非 ACTIVE 不匹配 |
+| 型號／品牌／形態／GPU 等 | 高 | **軟計分**（該維 0 分不踢出）；收窄靠手動篩選 |
+| 付款／幣種 | 中 | 發現階段軟；出約階段可另做校驗 |
+| 數量區間 | 中 | 相交加分；不相交降分仍可進清單 |
+| 交期／價格／地區 | 低 | 軟性加減分 |
 | 資料新鮮度 | 低 | 依 `lastTimelineAt` 略加分 |
+| ~~同組加成~~ | — | **廢止** |
 
-**最低分門檻：** `score >= 25`（偏召回；Admin 可調）。列表收窄見工作坊 S2.0b／S4-0.2。
+**最低分門檻：** `score >= 25`（偏召回；Admin 可調）。
 
-### 6.3 規格正規化
+### 6.3 正規化
 
-- Part No：去空白、統一大小寫、去除常見分隔符  
-- 數值：統一單位（uF／nF 等若涉及被動元件，第 2 期再加單位換算表）  
+- 型號／Part：去空白、統一大小寫、去常見分隔符  
+- 數值：MVP 同單位直比；單位換算表列第 2 期  
 - ENUM：只允許字典值  
 
-### 6.4 實作落點建議
+### 6.4 AI 升級鉤子（第 2 期）
+
+```ts
+interface MatchScorer {
+  score(pair: MatchPair): Promise<{
+    ruleScore: number
+    aiScore?: number
+    combinedScore: number
+    rationale?: string
+    breakdown: Record<string, number>
+  }>
+}
+```
+
+- MVP 只實作 `RuleScorer`。  
+- `AI_MATCH_ENABLED=false` 時永不呼叫 `AI_MODEL_MATCH`。  
+- `MatchHit.aiScore`／`aiRationale`／`scorerVersion` 可 null。
+
+### 6.5 實作落點
 
 | 檔案 | 職責 |
 |------|------|
 | `src/lib/trading/normalize.ts` | 規格正規化 |
-| `src/lib/trading/matchEngine.ts` | 計分與硬過濾 |
-| `src/lib/trading/visibility.ts` | 欄位級可見性 |
-| `src/lib/trading/permissions.ts` | 角色／組別守衛 |
-| `src/lib/trading/timeline.ts` | `appendTimelineEntry`、diff 產生、列表過濾 |
-| `src/lib/trading/recordView.ts` | `recordSubjectView`（去重窗口、VIEW meta、不刷新 lastTimelineAt） |
-| `src/app/actions/trading/*.ts` | Server Actions 入口 |
+| `src/lib/trading/matchEngine.ts` | 硬過濾＋計分 |
+| `src/lib/trading/visibility.ts` | 非 PII 投影 |
+| `src/lib/trading/permissions.ts` | `requireTradingContext`、Owner／Admin 守衛 |
+| `src/lib/trading/timeline.ts` | `appendTimelineEntry`、diff |
+| `src/lib/trading/recordView.ts` | VIEW 去重 |
+| `src/lib/trading/contractSlot.ts` | 倉位隔離、凍結 revision、核對入口守衛 |
+| `src/app/actions/trading/*.ts` | Server Actions |
 
 ---
 
-## 7. 產品資訊架構（IA）與畫面
+## 7. 產品資訊架構（IA）與路由
 
-### 7.1 路由（建議）
+### 7.1 路由（R6）
 
 | 路由 | 誰用 | 內容 |
 |------|------|------|
-| `/` | 全員 | 儀表板：待處理聯繫、最近匹配、意向／合約 |
-| `/supplies`、`/supplies/[id]` | 依可見性 | 貨源列表／詳情＋匹配＋日誌＋合約入口 |
-| `/customers`、`/customers/[id]` | 依可見性 | 客源對稱 |
-| `/matches` | 全員 | 匹配收件匣＋手動篩選 |
-| `/contacts` | 全員 | 聯繫收／發件 |
-| `/deals`、`/deals/[id]` | 相關方 | 意向／AI 合約草稿／PDF |
-| `/team` | 經理 | 本組成員與組內總覽 |
-| `/admin` | Admin | 組、字典、重建匹配、OpenRouter、稽核 |
+| `/` | 全員 | 儀表板：最近匹配、我的貨／客、待核對回簽（若有） |
+| `/supplies`、`/supplies/[id]` | 依可見性 | 貨源列表／詳情＋匹配＋日誌＋倉位列表＋報告入口 |
+| `/supplies/[id]/slots/[slotId]` | Owner／Admin | **倉位工作台**：編修／AI 出約／回簽核對 |
+| `/customers`、`/customers/[id]` | 依可見性 | 客源對稱（無多倉位 MVP） |
+| `/matches` | 全員 | 匹配收件匣＋手動篩選；可產匹配列表 PDF |
+| `/admin` | Admin | 字典、使用者、OpenRouter／AI 開關、重建匹配、稽核 |
+| `/deals/...` | 可選 | **僅**深鏈進入某 slot 工作台之別名；**禁止**脫離 slot 的全局出約台 |
+| ~~`/contacts`~~ | — | **不起用** |
+| ~~`/team`~~ | — | **不起用** |
 
-> 路徑前綴**非重點**（S6-0.2）。AI：**統一 OpenRouter**，**不同功能可配不同模型**（`AI_MODEL_CONTRACT`／`AI_MODEL_MATCH`／`AI_MODEL_OCR_ASSIST`…，見 S6.5a）。
+> 路徑前綴非重點（根或 `/trading` 皆可）；以模組地圖為準。UI：**簡體中文 zh-CN 為主**；en 可骨架。
 
-### 7.2 導航整合（新專案內）
+### 7.2 導航
 
-- 新專案自有 TopNav／i18n（**MVP 簡體中文 zh-CN 為主**；en 骨架；於 S6 認證）  
-- **不**修改 deco_sys `plugins.ts`  
-- 路由以業務為一級選單（貨源／客源／匹配／聯繫／組／管理）  
+- 一級：貨源／客源／匹配／（Admin）管理  
+- **不**出現：聯繫、銷售組、本組總覽  
+- **不**修改 deco_sys `plugins.ts`
 
 ### 7.3 關鍵 UI 狀態
 
-1. **新增貨源表單：** 規格動態欄位（依 SpecCategory）＋交易條件多選  
-2. **匹配結果列：** 分數 Pill、條件交集、遮罩公司名、「要求聯繫」  
-3. **聯繫對話：** 留言、同意／拒絕、同意後顯示聯絡卡  
-4. **經理組頁：** 成員列表、組內客／貨數量統計（**不含**他組 drill-down）  
-5. **更新日誌時間軸：** 類似地產盤源跟進；新增備註、上傳文件、檢視 diff、**瀏覽足跡**；依權限過濾 INTERNAL／SHARED  
-6. **列表「最後跟進」：** 顯示 `lastTimelineAt` 與最近一筆短摘要（權限不足時僅日期；不含純 VIEW）  
+1. 新增貨源：動態規格＋交易條件；Save Gate 未過禁用儲存；缺完整度→「資料不完整」  
+2. AI 錄貨：貼文／語音＋圖 → 欄位核對 → 確認入庫  
+3. 匹配列：分數 Pill、條件交集、非 PII、不完整徽章；**無**「要求聯繫」  
+4. 時間軸：備註、diff、附件、VIEW（僅 Owner／Admin）  
+5. 倉位列表→倉位工作台：出約／凍結／回簽核對  
+6. 客戶貨源報告：勾選欄位→產 PDF（權限失敗則拒絕）  
 
 ---
 
-## 8. 技術方案（**獨立新專案**）
+## 8. 技術方案（獨立專案）
 
-| 項目 | 選擇（工作預設） | 理由 |
-|------|------------------|------|
-| 倉庫 | 新建獨立 repo | 與現網隔離發佈與權限 |
-| 框架 | Next.js App Router（新建） | 團隊熟悉；非掛入 deco_sys |
-| 寫入路徑 | Server Actions | 同棧經驗，實作於新專案 |
-| DB | **獨立** PostgreSQL + Prisma | 禁止共表；可選同叢集不同 database |
-| 認證 | 新專案自有 JWT／cookie Session | 可帶 `tradingRole`／`teamId`；與 deco_sys Session 分離 |
-| 與現網 | 無執行期依賴 | 僅文件／經驗參考 |
-| 測試 | matchEngine／permissions 純函式單測 | 業務核心可無 DB 測 |
+| 項目 | 選擇 | 理由 |
+|------|------|------|
+| 倉庫 | 新建獨立 repo | 與現網隔離 |
+| 框架 | Next.js App Router | 團隊熟悉 |
+| 寫入 | Server Actions | 同棧經驗 |
+| DB | 獨立 PostgreSQL＋Prisma | 禁止共表 |
+| 認證 | 自有 Session／JWT | 與 deco_sys 分離 |
+| AI | **統一 OpenRouter**；每功能獨立模型 id | 金鑰僅伺服器 |
+| 測試 | match／permissions／visibility／slot 隔離純函式單測 | 核心可無 DB 測 |
 
-### 8.1 Session 擴充建議
-
-登入後可把交易會員資訊寫入 session 或每次 `getTradingContext()` 查庫：
+### 8.1 TradingContext（僅兩角色）
 
 ```ts
 type TradingContext = {
   userId: string
+  role: 'SYS_ADMIN' | 'USER'
   isSysAdmin: boolean
-  tradingRole: 'SALES_MANAGER' | 'SALES_REP' | null
-  teamId: string | null
   tradingActive: boolean
 }
 ```
 
-所有 trading actions 第一行：`const ctx = await requireTradingContext()`。
+所有 trading actions 第一行：`const ctx = await requireTradingContext()`。  
+**禁止** context 再帶 `teamId`／`SALES_MANAGER`／`SALES_REP`。
 
-### 8.2 安全要點
+### 8.2 OpenRouter 環境變數
 
-- **服務端強制**可見性；禁止只靠前端藏欄位  
-- 聯繫同意前 API 不得回傳電話／Email  
-- **時間軸／附件下載**必須重跑權限（不可僅憑 attachmentId 匿名下載）  
-- **詳情成功載入必記 VIEW**（去重窗口）；VIEW 清單僅 Owner／本組經理／Admin  
-- 稽核日誌：誰在何時查看了解鎖後的聯絡資訊（可與 VIEW 合併呈現；第 1 期末強化來源標記）  
-- 速率限制：批量刮取匹配清單（後期）  
+| 變數 | 用途 | MVP |
+|------|------|-----|
+| `DATABASE_URL` | Postgres | 必填 |
+| `AUTH_SECRET` 等 | 登入 | 必填 |
+| `OPENROUTER_API_KEY` | 唯一 AI 金鑰 | 必預留 |
+| `OPENROUTER_BASE_URL` | 可選 endpoint | 預留 |
+| `AI_MODEL_CONTRACT` | 倉位內出約生成 | MVP（有 key） |
+| `AI_MODEL_CONTRACT_VERIFY` | 回簽核對 | MVP（R4） |
+| `AI_CONTRACT_ENABLED` | 出約開關 | 預設 true（有 key） |
+| `AI_CONTRACT_VERIFY_ENABLED` | 核對開關 | 預設 true（有 key） |
+| `AI_MODEL_SUPPLY_INTAKE` | AI 錄貨（建議 vision） | MVP |
+| `AI_SUPPLY_INTAKE_ENABLED` | 錄貨開關 | 預設 true（有 key） |
+| `AI_MODEL_MATCH` | AI 匹配 | 第 2 期；預設關 |
+| `AI_MATCH_ENABLED` | AI 匹配開關 | 預設 false |
+| `AI_MODEL_OCR_ASSIST` | OCR／規格輔助 | 預留 |
+| `AI_OCR_ASSIST_ENABLED` | OCR 開關 | 預設 false |
+| `AI_MODEL_DEFAULT` | 後備模型 | 預留 |
+| `AI_REQUEST_TIMEOUT_MS` | 逾時 | 預留 |
+| `AI_MAX_TOKENS_CONTRACT` 等 | token 上限 | 預留 |
+
+金鑰**永不**進前端。無 key／功能關閉 → 該 AI 能力降級，**不阻塞** CRUD／匹配／手動 PDF。
+
+### 8.3 安全要點
+
+1. **服務端強制**可見性；禁止只靠前端藏欄位。  
+2. 其他 USER 的 API 回應必須先經非 PII 投影；測試覆蓋「不得出現電話／Email」。  
+3. 時間軸／附件／回簽檔／報告 PDF 下載一律重驗權限。  
+4. 出約／核對 action **校驗** `slot.supplyOfferId === body.supplyOfferId`，拒絕跨貨源 `slotId`。  
+5. VIEW 僅 Owner／Admin；寫入防遞迴。  
+6. 無權讀完整資源 → API **404**（防枚舉）＋ UI Toast。  
+7. Admin 後台可顯示「AI key 已配置／未配置」，**不**顯示完整 key。  
 
 ---
 
 ## 9. 分期計劃
 
-### 第 0 期 — 共識與骨架（本報告後）
+### 第 0 期 — 骨架
 
-- 確認權限決策、字典初值、遮罩規則  
-- Prisma models + plugin 開關 + 空路由殼  
+- 新倉庫、CI、README、環境變數殼  
+- Prisma models（**無** SalesTeam／ContactRequest）＋空路由  
 
-### 第 1 期 — MVP（可內部試用）
+### 第 1 期 — MVP（對齊 R6）
 
-1. TradingMembership + SalesTeam CRUD（Admin）  
-2. 客源／貨源 CRUD（owner）  
-3. 交易條件／基礎規格字典（Admin 種子資料）  
-4. 貨→客匹配引擎 + MatchHit 持久化  
-5. 匹配清單遮罩 UI  
-6. ContactRequest PENDING／ACCEPTED／REJECTED  
-7. 站內通知（最小）  
-8. 經理本組唯讀總覽  
-9. **客／貨完整更新日誌：** 自動 `CREATED`／`FIELD_CHANGE`／`STATUS_CHANGE`／**`VIEW`（瀏覽足跡）**、手動 `NOTE`、附件上傳；詳情頁時間軸；依權限過濾  
+1. Auth＋`User.role`（SYS_ADMIN｜USER）  
+2. 客／貨 CRUD＋Save Gate 框架＋「資料不完整」徽章  
+3. 字典種子＋手動篩選  
+4. 匹配引擎＋MatchHit；非 PII 遮罩  
+5. 時間軸（含 VIEW）＋歷史日誌 PDF  
+6. 匹配列表 PDF  
+7. 客戶貨源報告（Owner＋Admin；每次欄位勾選）  
+8. 貨源多 `ContractSlot`＋版本  
+9. 倉位內 AI 出約＋凍結 canonical  
+10. 回簽上傳＋規則 diff＋AI 核對  
+11. AI 錄貨（文字／語音＋圖）  
+12. Admin：使用者／字典／AI／重建匹配  
+13. **不做：** 聯繫、組、意向解鎖  
 
-**MVP 成功標準：**  
-銷售員 A 登錄一筆貨源後，能在 3 秒內看到系統內匹配客源列表；對 B 的客源發請求，B 同意後雙方互見聯絡方式；C（他組經理）無法打開 B 的客源完整明細與**完整更新日誌**。A 每次改價或加備註／上傳文件後，時間軸可見完整歷史；本組經理可瀏覽組員盤源的全部更新與文件。**當 B 或經理打開 A 的盤源詳情後，A（及本組經理）能在日誌中看到「誰曾瀏覽」；B 看不到 A 盤源上的 VIEW 列表。**
+**MVP 成功標準（＝工作坊 S9.1 · R6）：**
 
-### 第 2 期 — 強化撮合
+1. USER 不可改系統設定；Admin 可改字典／使用者／AI  
+2. 建貨：Save Gate（欄位仍 TBD）通過可存；其餘缺項標「資料不完整」  
+3. 他人主檔僅非 PII；Owner／Admin 看完整  
+4. 客戶貨源報告：僅 Owner＋Admin，每次可選欄位；匹配列表 PDF 可用  
+5. **無**聯繫請求／意向解鎖  
+6. 在**貨源倉位內**出約＋回簽核對（不跨貨源混條款）→ 人工確認  
+7. Admin：參數／帳號／AI；**無**銷售組頁  
 
-- 客→貨對稱 UI  
-- 規格正規化表、同義詞、單位換算  
-- Email／WhatsApp 通知  
-- 匹配重算 job、stale 標記  
-- 稽核誰看過解鎖聯絡  
-- OCR／貼上規格文字半自動填表  
-- 時間軸：SHARED 標記細化、對方可見摘要、匯出跟進 PDF  
-- **AI 匹配可能性**（OpenRouter）：插拔 `MatchScorer`，對候選給 `aiScore`／簡短理由；規則分為主、AI 可加成；見工作坊 S4.10  
+### 第 2 期（不阻塞 MVP）
 
-### 第 3 期 — 成交閉環（可選）
-
-- DEAL_OPEN／CLOSED 與簡易成交備註  
-- 可選寫入現有合約／帳本插件  
-- 報表：組業績、撮合成功率、響應時長  
-- 多經理／一人多組  
+- AI 匹配可能性（`MatchScorer`＋`AI_MODEL_MATCH`）  
+- 規格同義詞／單位換算、客源側 AI 錄入對稱  
+- Email／WhatsApp 通知、SSO、倉庫正式名  
+- 產品報告品牌化／多語、完整稽核報表  
 
 ---
 
-## 10. 種子資料建議（開箱可用）
+## 10. 種子資料
 
-### 10.1 交易條件
+### 10.1 帳號（演示）
+
+| 帳號 | role | 用途 |
+|------|------|------|
+| admin@demo | SYS_ADMIN | 字典／AI／稽核 |
+| user-a@demo | USER | 建貨、倉位出約、客戶報告 |
+| user-b@demo | USER | 建客；僅見 A 貨非 PII |
+| user-c@demo | USER | 第二貨主；驗證跨人遮罩與報告拒絕 |
+
+**不要**種子 ~~經理／組／聯繫請求~~。
+
+### 10.2 交易條件
 
 | code | 中文 |
 |------|------|
@@ -732,10 +902,23 @@ type TradingContext = {
 | OA | 記帳／帳期 |
 | MIXED | 混合（需備註） |
 
-### 10.2 撮合欄位（同事分類 · S2-pre-0.3）
+### 10.3 撮合欄位
 
-六區固定欄同同事分類。**客源：** 設備多選（採購範圍）、數量支援以上／以下／區間；**貨源：** 實配為主。  
-自動匹配後清單可再套用**可選篩選**。聯繫／地址不進公開摘要。詳見工作坊 S2。
+六區固定欄對齊同事約 20 項分類（詳見工作坊 S2）。  
+**客源：** 設備多選、數量支援以上／以下／區間。  
+**貨源：** 實配為主。  
+聯繫／地址**不**進公開摘要。
+
+### 10.4 演示最短路徑
+
+```text
+Admin 種子／字典／AI
+  → USER-A 建貨（可 AI 錄貨；可缺項→資料不完整）
+  → USER-B 建客 → 雙方見匹配（非 PII）
+  → A 開倉位 → AI 出約 → 凍結 → 上傳回簽 → 核對報告
+  → A 勾選欄位產客戶貨源報告；B 嘗試代產 → 拒絕
+  → 匯出歷史日誌 PDF／匹配列表 PDF
+```
 
 ---
 
@@ -743,107 +926,138 @@ type TradingContext = {
 
 | 風險 | 影響 | 緩解 |
 |------|------|------|
-| 規格自由文字導致匹配差 | 撮合無用 | 主鍵必填 Part No；字典約束；顯示「低信心」 |
-| 隱私爭議（匹配暴露太多） | 信任崩壞 | 預設強遮罩；同意後才揭；稽核 |
-| 全表掃描效能 | 資料量大時變慢 | MatchHit 物化；後期屬性倒排索引 |
-| 角色與現有 isAdmin 混亂 | 權限洞 | `requireTradingContext` 單一入口；文件化 |
-| 經理越權他組 | 合規 | 整合測試覆蓋「他組 403」 |
-| 更新日誌漏寫／可刪改 | 審計失效 | 同事務 helper；禁止物理刪；void 需 Admin |
-| 附件直鏈洩漏 | 檔案外泄 | 下載 action 重驗權限；SIGNED URL 短效 |
-| VIEW 日誌刷屏 | 時間軸被淹沒 | 30 分鐘去重＋累計次數；VIEW 不刷新最後跟進日 |
-| 瀏覽足跡外泄給對方 | 信任／對抗 | VIEW 固定 INTERNAL；對方 UI 永不回傳 |
+| 規格自由文字導致匹配差 | 撮合無用 | 字典約束；軟計分＋手動篩選；顯示低分 |
+| 非 PII 投影漏欄 | 隱私事故 | 單一 `visibility.ts`；單測禁止電話／Email 出現 |
+| 跨貨源混條款 | 錯約／法律風險 | 出約／核對強制 `slotId`；TC 覆蓋跨 supply 拒絕 |
+| 回簽 AI 誤報 | 誤判 | 規則＋AI 雙軌；強制人工裁定；永不自動生效 |
+| Save Gate 名單未定 | 入庫品質不一 | 行為框架先上；開碼前補欄位表（§12） |
+| 全表掃描效能 | 變慢 | MatchHit 物化；後期倒排索引 |
+| 附件直鏈洩漏 | 外泄 | 下載 action 重驗；短效 URL |
+| VIEW 刷屏 | 時間軸淹沒 | 30 分鐘去重；不刷新最後跟進日 |
+| 誤實作歷史 S5 聯繫流 | 範圍膨脹／矛盾 | 本文件為權威；S5 正文標歷史勿做 |
 
 ---
 
-## 12. 待你確認的決策清單（開工前打勾）
+## 12. 待確認決策（僅剩這些）
 
-1. **部署形態：** ~~插件~~ → **已確認：獨立新專案／新倉庫**（與現網 deco_sys 分開）  
-1b. **倉庫名、帳號是否 SSO、DB 實例、技術棧：** 見工作坊 S1 題 9–12  
-2. **經理停用組員：** 直接暫停 vs 僅申請？  
-3. **公司名在匹配列表：** 完全遮罩 / 顯示首尾 / 顯示全名？  
-4. **匹配方向：** 第 1 期是否必須「客找貨」對稱？  
-5. **數量無交集：** 硬排除還是降分仍顯示？  
-6. **一人多組：** MVP 是否堅持一人一組？  
-7. **語言：** 介面是否需與現有一樣 zh/en 雙語同步上線？  
-8. **撮合欄位：** S2-pre-0.5；1–4 已同意；**MVP 篩選 A＋B／C 已同意**  
-8b. **圖像辨識填表：** 第 1 期是否必做？  
-9. **下游 Agent：** 是否需要「外部 Agent API／服務帳」在第 1 期，或僅內部銷售帳？  
-10. **成交後是否進帳本：** 第 1 期不做，是否接受？  
-11. **更新日誌對已同意對方：** 僅 SHARED 條目，還是連 STATUS_CHANGE 也自動可見？  
-12. **附件預設可見性：** 一律 INTERNAL（推薦），或上傳時可選 SHARED？  
-13. **經理可否代組員寫跟進 NOTE：** 是／否？  
-14. **VIEW 去重窗口：** 預設 30 分鐘是否合適？  
-15. **Owner 自己打開詳情：** 是否也記 VIEW（推薦：是）？  
-16. **匹配摘要「預覽卡」懸停／展開：** 是否算瀏覽？（推薦：不算，唯進詳情才算）  
+> 下列為**唯一**仍待產品拍板項。經理／組／聯繫／意向相關問題 **已關閉，勿再列入**。
+
+| # | 決策 | 狀態 |
+|---|------|------|
+| 1 | **Save Gate 硬擋欄位最終名單**（基本設備規格與／或數量之具體欄） | **TBD**（開碼前必補） |
+| 2 | **公司／供應商名**在匹配與他人詳情：完全遮罩／首尾／全名？ | 待定 |
+| 3 | **不完整貨源**是否在匹配中額外降分或可篩除？（徽章必做） | 待定 |
+| 4 | **倉庫正式名**、是否 SSO、DB 實例命名 | 待定（不阻 MVP 骨架） |
+| 5 | **AI 匹配**是否第 2 期正式開啟（插件已預留） | 預設第 2 期 |
+
+**已鎖定、勿再問：** 兩角色、無銷售組、無聯繫解鎖、無「意向後才出約」、客戶報告僅 Owner＋Admin、出約／核對綁定貨源倉位、客源多倉位 MVP 不做、與 deco_sys 分專案。
 
 ---
 
-## 13. 建議立刻開工的任務拆解（第 0～1 期）
+## 13. 開工任務（T0～T9 · R6）
 
 | 序 | 任務 | 產出 |
 |----|------|------|
-| T0 | **建立新倉庫**、環境變數、CI、README（與 deco_sys 分離） | 空專案可部署 |
-| T1 | Prisma：SalesTeam／Membership／Lead／Offer／Match／Contact／**Timeline／Attachment** + migration | schema 可 migrate |
-| T2 | 新專案 TopNav／i18n／登入殼 | 選單可見 |
-| T3 | `permissions.ts` + `visibility.ts` + 單元測試 | 他組 403 有測（含時間軸／附件） |
-| T4 | Admin：組與成員、字典種子 | 可建兩個組做演示 |
-| T5 | 客／貨 CRUD 頁（寫入必帶 timeline） | 銷售員可登錄 |
-| T5b | **時間軸 UI + NOTE／上傳附件 + diff + VIEW 足跡** | 地產式更新日誌可用；誰曾瀏覽可見 |
-| T6 | `matchEngine` + 寫入 MatchHit | 新增貨源後出清單 |
-| T7 | ContactRequest 流 + 通知 | 同意後互見聯絡 |
-| T8 | 經理 `/trading/team` | 本組總覽（含組員最後跟進） |
-| T9 | 演示腳本／種子用戶 | A/B/C 三角色走通 MVP 成功標準 |
+| **T0** | 建立**新倉庫**、環境變數（含 OpenRouter 殼）、CI、README | 空專案可部署 |
+| **T1** | Prisma：User(role)、CustomerLead、SupplyOffer(`isIncomplete`)、Spec／TradeTerm、MatchHit、Timeline／Attachment、**ContractSlot／Version**、DealContract、SignedContractSubmission、SupplyClientReport；**無** SalesTeam／ContactRequest | migration 可跑 |
+| **T2** | 登入殼＋TopNav（貨源／客源／匹配／Admin）；i18n zh-CN | 選單可見；無 `/contacts`／`/team` |
+| **T3** | `permissions.ts`＋`visibility.ts`＋單元測試（他人無 PII；報告權限；slot 隔離） | TC 綠 |
+| **T4** | Admin：使用者、字典種子、AI 模型覆寫／開關、重建匹配 | 可演示設定 |
+| **T5** | 客／貨 CRUD＋Save Gate 框架＋「資料不完整」＋AI 錄貨（可先手填後接 AI） | USER 可登錄 |
+| **T5b** | 時間軸 UI：NOTE／STATUS／diff／附件／VIEW（僅 Owner＋Admin）＋歷史日誌 PDF | 日誌可用 |
+| **T6** | `matchEngine`＋MatchHit＋匹配 UI／匹配列表 PDF | 新增後出清單 |
+| **T7** | 貨源多倉位 CRUD＋版本；倉位頁路由 | 兩倉位互不覆蓋 |
+| **T8** | 倉位內 AI 出約→凍結 canonical；回簽上傳→規則 diff＋AI 核對 UI | S9.1 #6 |
+| **T9** | 客戶貨源報告（欄位勾選）＋種子用戶演示腳本走通 S9.1 七條 | MVP 可驗收 |
 
 ---
 
-## 14. 結論與下一步
+## 14. 結論
 
-本報告把「三角色組別隔離 + 客貨歸屬 + 規格／條件匹配 + 聯繫請求解鎖 + **每筆客／貨完整更新日誌與文件（依權限瀏覽）**」收斂成可實作方案；**部署已確認為與現網 deco_sys 分離的獨立專案**。
+本文件是 **GPU／AI 伺服器電子交易系統** 的 **R6 開碼權威**：兩角色團隊 CRM、自動撮合、多類 PDF、貨源多合約倉位、**倉位綁定**的 AI 出約與回簽核對、他人僅非 PII。與 deco_sys **分專案**實作。
 
-**建議下一步（逐步認證）：**  
-走 [逐步認證工作坊](./electronics-trading-step-workshop.md)。開碼以 **R2～R6** 與 **S9.1（R6）**為準（客戶報告僅 Owner＋Admin；出約／核對綁定貨源倉位）。  
+**下一步：** 依 §13 T0 起在新倉庫開碼；驗收以 **S9.1（R6）** 七條為門檻；Save Gate 欄位表（§12 #1）開碼前補齊。工作坊 S5～S8 若與本文件衝突，**以本文件與文首 R2～R6 為準**。
 
 ---
 
-## 15. 開發步驟認證提綱（總表）
+## 15. 步驟認證總表
 
-| 步 | 主題 | 認證狀態 | 對應主報告 | 工作坊 |
+| 步 | 主題 | 認證狀態 | 對應本報告 | 工作坊 |
 |----|------|----------|------------|--------|
-| S1 | 組織／角色（**R2：Admin／USER**） | **已認證 → R2** | §1.3、§3、§8 | [R2](./electronics-trading-step-workshop.md#修訂-r2--角色模型已鎖定--覆蓋舊三角色組別) |
-| S2 | 客／貨主檔、篩選、來源約、**AI 出約／AI 錄貨** | **已認證 S2-1.4** | §5、§10 | [S2](./electronics-trading-step-workshop.md#s2--客源貨源主檔與撮合欄位預記草案--待-s1-後正式認證) |
-| S3 | 更新日誌／附件／VIEW／合約事件 | **已認證 S3-1.0** | §4.5 | [S3](./electronics-trading-step-workshop.md#s3--更新日誌附件瀏覽足跡-view) |
-| S4 | 匹配引擎（含 AI 升級預留） | **已認證 S4-1.0** | §4.1–4.2、§6 | [S4](./electronics-trading-step-workshop.md#s4--匹配引擎規格交易條件) |
-| S5 | 聯繫、意向、解鎖、出約觸發 | **已認證 S5-1.0** | §4.3 | [S5](./electronics-trading-step-workshop.md#s5--聯繫請求意向與成交合約) |
-| S6 | IA／路由／新專案殼 | **已認證 S6-1.0** | §7–8 | [S6](./electronics-trading-step-workshop.md#s6--畫面-ia路由新專案殼含建倉) |
-| S7 | 權限／可見性測試矩陣 | **已認證 → R2** | §3、§5.6、§8.2 | [R2](./electronics-trading-step-workshop.md#修訂-r2--角色模型已鎖定--覆蓋舊三角色組別) |
-| S8 | Admin 設定／種子演示 | **已認證 → 無組頁** | §9、§10、§13 | [S8](./electronics-trading-step-workshop.md#s8--admin經理後台與種子演示) |
-| S9 | MVP 驗收與第 2 期 | **已認證 S9-1.5（R6）** | §9、§11–12 | [S9](./electronics-trading-step-workshop.md#s9--mvp-驗收與第-2-期-backlog) |
+| S1 | 組織／角色（**R2：Admin／USER**） | **已認證 → R2** | §1.3、§3、§8 | 文首 R2 |
+| S2 | 客／貨、篩選、AI 錄貨、出約能力 | **已認證 S2-1.4 → R6 倉位綁定** | §4.1–4.4、§5、§10 | S2.9、文首 R6 |
+| S3 | 更新日誌／附件／VIEW | **已認證 S3-1.0 → R5 可見性** | §4.5 | S3 |
+| S4 | 匹配引擎（軟計分；AI 預留） | **已認證 S4-1.0** | §4.1–4.2、§6 | S4 |
+| S5 | ~~聯繫、意向、解鎖、意向後出約~~ | **已認證 S5-1.0＝歷史；R5／R6 不起用** | —（勿實作） | 文首 R5；S5 正文＝歷史 |
+| S6 | IA／路由／新專案殼／OpenRouter | **已認證 S6-1.0 → 路由去聯繫／組** | §7–8 | S6 |
+| S7 | 權限／可見性 | **已認證 → R2＋R5** | §3、§5.7、§8.3 | 文首 R5 |
+| S8 | Admin 設定／種子 | **已認證 → 無組頁** | §9、§10、§13 | S8 |
+| S9 | MVP 驗收／第 2 期 | **已認證 S9-1.5（R6）** | §9、§11–12 | S9.1 |
 
-**認證約定：** 一次只簽一步；工作坊細節確認後回寫主報告並標版本（如 `已認證 S1-1.0`）。
+**認證約定：** 開碼與 PR 審查以本表「現行」欄為準；標「歷史不起用」之步驟正文不得作為實作依據。
 
 ---
 
-## 附錄 A — 用戶故事速查
+## 附錄 A — 用戶故事（R6）
 
-1. 作為銷售員，我登錄新盤源後，想立刻看到全系統可能匹配的客源摘要。  
-2. 作為銷售員，我想向客源所屬同事要求聯繫，以便共同促成交易。  
-3. 作為客源所屬銷售員，我可以同意或拒絕聯繫，並在同意後交換工作聯絡方式。  
-4. 作為銷售經理，我只能查看本組銷售員的客／貨明細與進度，看不到他組明細。  
-5. 作為系統管理員，我能配置組別、字典，並處理帳號與異常稽核。  
-6. 作為銷售員，我希望每一筆客／貨都有完整更新日誌，像地產盤源一樣記錄每次跟進、改價與上傳文件。  
-7. 作為本組經理，我可以打開組員的盤源／客源，瀏覽其全部歷史更新與附件；他組經理則不行。  
-8. 作為已同意聯繫的對方，我只能看到對方標為可分享的日誌摘要，看不到內部跟進細節。  
-9. 作為 Owner／本組經理，我希望日誌清楚列出**誰曾經進入瀏覽過此盤或此客人**（含時間與來源）；對方看不到這些足跡。  
+1. 作為 **USER**，我登錄新盤源後，想立刻看到全系統可能匹配的客源**非 PII**摘要。  
+2. 作為 **USER**，我希望每一筆客／貨都有狀況＋備註時間軸，並可匯出**歷史日誌 PDF**。  
+3. 作為貨源 **Owner**，我可為**自己的**貨源勾選欄位，產生給客戶看的**貨源資料報告 PDF**；其他 USER 不能代我產。  
+4. 作為 **USER**，我可為自己的貨／客匯出**匹配列表 PDF**（含「資料不完整」標示）。  
+5. 作為貨源 **Owner**，我可在同一貨源開多個**合約倉位**，改 A 不影響 B。  
+6. 作為貨源 **Owner**，我在**某一倉位內**填買賣雙方資料，用 AI 協助出約並凍結該倉位 canonical。  
+7. 作為貨源 **Owner**，我上傳回簽檔後，系統對照**同一倉位**凍結版做規則＋AI 核對，由我人工裁定。  
+8. 作為其他 **USER**，我看他人貨／客時只能見非 PII；看不到電話、Email、合約正文與 VIEW。  
+9. 作為 **SYS_ADMIN**，我配置字典、使用者與 AI 模型，並可稽核完整資料；**無**銷售組管理頁。  
+10. 作為 **USER**，我可用 AI 錄貨（文字／語音＋圖）整理欄位後確認入庫；Save Gate 未過則不能存。  
 
-## 附錄 B — API／Action 清單（草案）
+> ~~要求聯繫／同意後互見電話／本組經理看組員明細~~ — **非現行故事。**
 
-- `createSupplyOffer` / `updateSupplyOffer` / `listMySupplyOffers` / `getSupplyOffer`（成功載入後 `recordSubjectView`）  
-- `createCustomerLead` / `updateCustomerLead` / `listMyCustomerLeads` / `getCustomerLead`（同上）  
-- `listMatchesForSupply` / `listMatchesForCustomer`  
-- `createContactRequest` / `respondContactRequest` / `listContactRequests`  
-- `listTimelineForSubject` / `addTimelineNote` / `uploadTimelineAttachment` / `downloadTradingAttachment`  
-- `recordSubjectView`（內部；去重窗口合併）／`listRecentViewers`（Owner／經理／Admin）  
-- `voidTimelineEntry`（Admin）  
-- `adminUpsertSalesTeam` / `adminAssignMember` / `adminUpsertTradeTerm` / `adminUpsertSpec*`  
-- `managerListTeamOverview`  
+---
+
+## 附錄 B — Action 清單（R6）
+
+### 主檔與匹配
+
+- `createSupplyOffer`／`updateSupplyOffer`／`listSupplyOffers`／`getSupplyOffer`（成功後 `recordSubjectView`）  
+- `createCustomerLead`／`updateCustomerLead`／`listCustomerLeads`／`getCustomerLead`（同上）  
+- `listMatchesForSupply`／`listMatchesForCustomer`／`exportMatchListPdf`  
 - `rebuildMatchesForOffer`（Admin／系統）  
+
+### 時間軸與 PDF
+
+- `listTimelineForSubject`／`addTimelineNote`／`addTimelineStatus`  
+- `uploadTimelineAttachment`／`downloadTradingAttachment`  
+- `recordSubjectView`／`listRecentViewers`（**僅 Owner／Admin**）  
+- `voidTimelineEntry`（Admin）  
+- `exportTimelinePdf`  
+
+### 客戶貨源報告（R6）
+
+- `createSupplyClientReport`（校驗 Owner｜Admin；寫入 `fieldSelectionJson`）  
+- `listSupplyClientReports`／`downloadSupplyClientReport`  
+
+### 合約倉位／出約／核對（必須帶 supplyId＋slotId）
+
+- `createContractSlot`／`updateContractSlot`／`listContractSlots`／`getContractSlot`  
+- `createContractSlotVersion`／`setCurrentSlotVersion`  
+- `generateDealContractDraft`（AI；僅本 slot 上下文）  
+- `exportDealContractCanonical`（凍結 `contentRevisionId`）  
+- `submitSignedContract`（校驗 `slotId`＋`contentRevisionId`）  
+- `runContractVerify`／`decideContractVerify`  
+
+### Admin
+
+- `adminUpsertUser`／`adminUpsertTradeTerm`／`adminUpsertSpec*`  
+- `adminGetAiSettings`／`adminUpdateAiSettings`  
+- `adminRebuildAllMatches`／`adminAuditQuery`  
+
+### 明確不實作（廢止）
+
+- ~~`createContactRequest`／`respondContactRequest`／`listContactRequests`~~  
+- ~~`confirmDealIntent`~~  
+- ~~`adminUpsertSalesTeam`／`adminAssignMember`／`managerListTeamOverview`~~  
+
+---
+
+*文件結束 — R6 開碼權威 · 2026-12-04 Asia/Shanghai*
