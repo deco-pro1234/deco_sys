@@ -1,6 +1,6 @@
 # 電子零件交易系統 — 詳細開發報告
 
-> **狀態：** 逐步認證中 — **S1～S4-1.0 已認證**；**S5-0.1 待簽**  
+> **狀態：** 逐步認證中 — **S1～S5-1.0 已認證**；**S6-0.1 待簽**  
 > **日期：** 2026-12-04（Asia/Shanghai）  
 > **認證底稿：** [electronics-trading-step-workshop.md](./electronics-trading-step-workshop.md)（每步簽核後回寫本章）  
 > **定位：** **獨立新專案**（獨立倉庫／獨立 DB／獨立 Auth），與現網已運行的 deco_sys **分開**；本目錄文件僅為規劃暫存，開碼時遷入新倉庫  
@@ -176,7 +176,7 @@ PENDING ──同意──► ACCEPTED ──（可選）──► DEAL_OPEN ─
 
 **ACCEPTED 後揭露規則（建議）：**
 
-- 雙方互見：對方角色顯示名、工作聯絡方式（系統內預留聯絡欄或 UserProfile.contactPhone/Email）  
+- 雙方互見：對方**負責人**顯示名與聯絡方式（主檔／UserProfile）；聯繫 PENDING 預設 **40 天**逾時（S5-1.0）  
 - 客源／貨源的**商業必要欄位**（公司名可選遮罩等級見 §5.4）  
 - **不**自動揭露：個人證件、私帳、他組無關資料  
 
@@ -596,15 +596,16 @@ model ContactRequest {
 
 | 路由 | 誰用 | 內容 |
 |------|------|------|
-| `/trading` | 全員 | 儀表板：我的待處理聯繫、最近匹配 |
-| `/trading/supplies` | 全員 | 我的貨源列表＋新增 |
-| `/trading/supplies/[id]` | 依可見性 | 詳情＋匹配客源清單＋**更新日誌 Tab** |
-| `/trading/customers` | 全員 | 我的客源列表＋新增 |
-| `/trading/customers/[id]` | 依可見性 | 詳情＋匹配貨源＋**更新日誌 Tab** |
-| `/trading/matches` | 全員 | 跨資料的匹配收件匣（可選） |
-| `/trading/contacts` | 全員 | 聯繫請求收／發件 |
-| `/trading/team` | 經理 | 本組成員與組內總覽 |
-| `/admin` | Admin | 組、字典、重建匹配、稽核 |
+| `/` | 全員 | 儀表板：待處理聯繫、最近匹配、意向／合約 |
+| `/supplies`、`/supplies/[id]` | 依可見性 | 貨源列表／詳情＋匹配＋日誌＋合約入口 |
+| `/customers`、`/customers/[id]` | 依可見性 | 客源對稱 |
+| `/matches` | 全員 | 匹配收件匣＋手動篩選 |
+| `/contacts` | 全員 | 聯繫收／發件 |
+| `/deals`、`/deals/[id]` | 相關方 | 意向／AI 合約草稿／PDF |
+| `/team` | 經理 | 本組成員與組內總覽 |
+| `/admin` | Admin | 組、字典、重建匹配、OpenRouter、稽核 |
+
+> 獨立專案用**應用根路徑**（S6-0.1）；不再使用掛載於 deco_sys 的 `/trading` 前綴。
 
 ### 7.2 導航整合（新專案內）
 
@@ -786,7 +787,7 @@ type TradingContext = {
 本報告把「三角色組別隔離 + 客貨歸屬 + 規格／條件匹配 + 聯繫請求解鎖 + **每筆客／貨完整更新日誌與文件（依權限瀏覽）**」收斂成可實作方案；**部署已確認為與現網 deco_sys 分離的獨立專案**。
 
 **建議下一步（逐步認證）：**  
-走 [逐步認證工作坊](./electronics-trading-step-workshop.md)。**S4-1.0** 已認證（含 AI 匹配升級預留）。請審 **S5-0.1** 後回 **`同意 S5`**（或列修改）。  
+走 [逐步認證工作坊](./electronics-trading-step-workshop.md)。**S5-1.0** 已認證（40 天逾時；解鎖負責人聯絡）。請審 **S6-0.1** 後回 **`同意 S6`**（或列修改／附倉庫名）。  
 
 ---
 
@@ -798,8 +799,8 @@ type TradingContext = {
 | S2 | 客／貨主檔、篩選、來源合約、**AI 成交約** | **已認證 S2-1.1** | §5、§10 | [S2](./electronics-trading-step-workshop.md#s2--客源貨源主檔與撮合欄位預記草案--待-s1-後正式認證) |
 | S3 | 更新日誌／附件／VIEW／合約事件 | **已認證 S3-1.0** | §4.5 | [S3](./electronics-trading-step-workshop.md#s3--更新日誌附件瀏覽足跡-view) |
 | S4 | 匹配引擎（含 AI 升級預留） | **已認證 S4-1.0** | §4.1–4.2、§6 | [S4](./electronics-trading-step-workshop.md#s4--匹配引擎規格交易條件) |
-| S5 | 聯繫、意向、解鎖、出約觸發 | **待簽 S5-0.1** | §4.3 | [S5](./electronics-trading-step-workshop.md#s5--聯繫請求意向與成交合約) |
-| S6 | IA／路由／新專案殼 | 待談 | §7–8 | 含 T0 建倉 |
+| S5 | 聯繫、意向、解鎖、出約觸發 | **已認證 S5-1.0** | §4.3 | [S5](./electronics-trading-step-workshop.md#s5--聯繫請求意向與成交合約) |
+| S6 | IA／路由／新專案殼 | **待簽 S6-0.1** | §7–8 | [S6](./electronics-trading-step-workshop.md#s6--畫面-ia路由新專案殼含建倉) |
 | S7 | 權限測試矩陣 | 待談 | §3、§5.6、§8.2 | 待 S1–S5 |
 | S8 | Admin／經理／種子演示 | 待談 | §9、§13 | 待核心規則 |
 | S9 | MVP 驗收與第 2 期 | 待談 | §9、§11–12 | 收尾 |
