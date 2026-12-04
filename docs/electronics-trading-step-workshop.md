@@ -4,7 +4,84 @@
 > **客戶白話版：** [electronics-trading-client-brief.md](./electronics-trading-client-brief.md)（第一部分）  
 > **主報告：** [electronics-trading-system-dev-report.md](./electronics-trading-system-dev-report.md)  
 > **認證等級：** `草案` → `工作預設` → `已認證`（變更需改版號）  
-> **狀態：** S1～S9 已認證；**R2／R2b／R3 已鎖定**（2026-12-04）
+> **狀態：** S1～S9 已認證；**R2／R2b／R3／R4 已鎖定**（2026-12-04）
+
+---
+
+## ⚠ 修訂 R4 — 多合約倉位 ＋ 回簽 AI 核對（**已鎖定方向**）
+
+### R4.1 貨源多合約／附加文件倉位（各自獨立）
+
+| 項目 | 規格 |
+|------|------|
+| 模型 | `SupplyOffer` 1—N **`ContractSlot`（倉位）**；每倉位 1—N **`ContractSlotVersion`** |
+| 倉位 | 使用者可新增多個：標題／類型（主約、補充協議、保固、報價附件、其他）＋排序 |
+| 獨立修改 | **改 A 倉位不影響 B**；每倉位自有 `isCurrent` 版本鏈、OCR／正文、附件檔 |
+| 附加文件 | 非「合約正文」類亦可入倉位（類型=`ATTACHMENT`），同樣可換版 |
+| 客源 | MVP **對稱預留**（同模型掛 `CustomerLead`） |
+| UI | 貨源詳情「合約與文件」列表 → 進單一倉位編輯／換版／匯出 |
+| 與舊 S2.7 | 原「單一來源合約多版」升級為「**多倉位 × 每倉位多版**」 |
+
+```text
+SupplyOffer
+  └─ ContractSlot[]          // 獨立倉位
+       ├─ title, kind, sortOrder
+       └─ ContractSlotVersion[]  // 該倉位歷史；僅一版 isCurrent
+            ├─ files / ocrRaw / bodyText
+            └─ exportedAt …
+```
+
+### R4.2 回簽合約 AI 核對 — 具體實作建議（**重要**）
+
+**目標：** 系統出約給雙方簽署後，上傳「簽回來的檔」，自動對照**系統內出約正文（canonical）**，偵測是否被偷偷刪減／改寫；產出報告供人確認。
+
+#### 建議流程
+
+```text
+① 出約定稿
+   DealContract 存：canonicalBodyText、canonicalPdfHash、contentRevisionId、exportedAt
+② 交雙方簽署（系統外）
+③ 回簽上傳
+   上傳 signed PDF／圖片 → 建 SignedContractSubmission（挂 dealId）
+④ 抽取
+   優先：PDF 文字層抽取；無文字層 → OCR（可重用 S2.7）
+   → signedExtractedText（保留頁面／區塊座標供高亮）
+⑤ 雙軌比對（建議同時做）
+   A. 規則／diff 層：正規化空白後做段落／句子對齊 + 數字／金額／日期／條款編號抽取比對
+   B. AI 層（OpenRouter · AI_MODEL_CONTRACT_VERIFY）：
+      輸入 = canonical 分段 + signed 全文（過長則分塊 map-reduce）
+      輸出嚴格 JSON：missingClauses[]、alteredClauses[]、addedClauses[]、
+        numberMismatches[]、riskLevel、summary、evidenceQuotes[]
+⑥ 核對報告 UI
+   並排／高亮差異；風險等級；人工「確認無重大差異／有問題／需重簽」
+⑦ 寫時間軸 CONTRACT_VERIFY；永不自動改 canonical、不自動標「已生效」
+```
+
+#### 為什麼要「規則 + AI」雙軌
+
+| 層 | 擅長 | 不足 |
+|----|------|------|
+| Diff／規則 | 漏段、數字被改、條款編號消失——可重現、可測 | 排版重組、同義改寫、蓋章簽名區噪音 |
+| AI 語意 | 改寫後仍「少了一段義務」、語意縮水 | 需 schema 約束；可能誤報 → **必須人工審** |
+
+#### 實作要點
+
+| 項 | 建議 |
+|----|------|
+| Canonical 鎖定 | 一經「送簽／匯出簽署版」即凍結該 `contentRevisionId`；之後改草稿＝新 revision，核對時選對基準版 |
+| 正規化 | 去頁眉頁腳、簽名欄佔位、全形半形、空白；比對前統一 |
+| 分塊 | 長約按「第 N 條」切塊分別核對再彙總，避免 context 爆掉漏檢 |
+| 模型 | `AI_MODEL_CONTRACT_VERIFY`（可與出約模型不同）；`AI_CONTRACT_VERIFY_ENABLED` |
+| 失敗降級 | 無 key／OCR 失敗 → 仍提供人工並排＋純文字 diff；標「AI 未跑」 |
+| 安全 | 回簽檔與報告僅 Owner／相關雙方／Admin；下載重驗權限 |
+| 測試 | 準備「故意刪一條」「改數量」「加不利條款」三套 fixture 做回歸 |
+
+| ID | 案例 | 期望 |
+|----|------|------|
+| TC-R4-01 | 兩倉位各改正文 | 互不覆蓋 |
+| TC-R4-02 | 回簽刪除一條款 | 報告列出 missing／高風險 |
+| TC-R4-03 | 回簽只多簽名與日期 | 低風險或可忽略噪音 |
+| TC-R4-04 | 未選 canonical revision 上傳 | 拒絕或強制選擇基準版 |
 
 ---
 
@@ -482,14 +559,15 @@ Admin 建立 SalesTeam
 | 4 | 上傳支援 **圖片或 PDF** |
 | 5 | **客源 MVP 對稱**：買方來源合約歸檔與貨源賣方來源合約同等能力 |
 
-#### 模型（對稱）
+#### 模型（對稱 · **R4 升級為多倉位**）
 
 | 實體 | 說明 |
 |------|------|
-| `SupplyOffer` 1—N `SourceContractVersion` | 賣方來源合約各版 |
-| `CustomerLead` 1—N `SourceContractVersion` | 買方來源合約各版（MVP 對稱） |
-| 欄位 | `sourceFiles`、`ocrRawText`、`contractBodyText`（可編）、`ocrMeta`、`isCurrent` |
-| 匯出 PDF | `contractBodyText` ＋ **規格摘要表**（該客／貨結構化欄位） |
+| `SupplyOffer`／`CustomerLead` 1—N **`ContractSlot`** | 多個獨立合約／文件倉位 |
+| 每 `ContractSlot` 1—N **`ContractSlotVersion`** | 該倉位版本鏈（`isCurrent`） |
+| 欄位 | `title`/`kind`；版本含 `sourceFiles`、`ocrRawText`、`contractBodyText`、`ocrMeta` |
+| 匯出 PDF | 現行版 `contractBodyText` ＋ **規格摘要表**（可選） |
+| 獨立性 | **倉位之間互不覆蓋**；改一倉位不影響其他 |
 
 #### 下載權限（對齊題 2）
 
@@ -502,9 +580,10 @@ Admin 建立 SalesTeam
 #### 流程（客／貨相同）
 
 ```text
-詳情 → 上傳來源合約（圖或 PDF）→ OCR → 可編正文 → 存為一版
-  →「匯出 PDF」＝正文＋規格摘要表
-  → 新上傳＝新版本，舊版保留
+詳情 →「合約與文件」→ 新增／選擇倉位
+  → 上傳（圖或 PDF）→ OCR → 可編正文 → 存為該倉位一版
+  →「匯出 PDF」＝該倉位現行正文（＋可選規格摘要）
+  → 同倉位再上傳＝新版本；其他倉位不變
 ```
 
 ### S2.8 雙方有意向時：生成完整成交合約（**S2-1.1：加入 OpenRouter AI**）
@@ -535,8 +614,9 @@ Admin 建立 SalesTeam
   →「AI 生成成交合約」（伺服器呼叫 OpenRouter；金鑰僅環境變數）
   → 回傳全文 → 寫入 DealContract 草稿（generatedBy=AI）
   → 發起人審核修改（可再按「AI 依補充說明重產」）
-  → 確認版本 → 產 PDF
+  → 確認版本 → 產 PDF（凍結 canonicalBodyText + contentRevisionId）
   → 時間軸：DEAL_CONTRACT / AI_CONTRACT_GENERATED
+  → （簽署交回後）上傳回簽件 → **R4 AI 核對** → 人工確認報告
 ```
 
 #### OpenRouter 技術約束
@@ -1067,6 +1147,8 @@ DealIntent CONFIRMED
 | `OPENROUTER_API_KEY` | **唯一** AI 供應商金鑰（OpenRouter） | **鍵必預留** |
 | `OPENROUTER_BASE_URL` | 可選自訂 endpoint | 預留 |
 | `AI_MODEL_CONTRACT` | S2.8 成交約生成用模型 | 預留；可與其他功能不同 |
+| `AI_MODEL_CONTRACT_VERIFY` | **回簽合約核對**（對照系統出約版） | **MVP（R4）** |
+| `AI_CONTRACT_VERIFY_ENABLED` | 開關回簽 AI 核對 | 預設 true（有 key 時） |
 | `AI_MODEL_MATCH` | S4.10 匹配可能性用模型 | 預留（第 2 期） |
 | `AI_MODEL_OCR_ASSIST` | OCR／規格整理輔助用模型 | 預留 |
 | `AI_MODEL_SUPPLY_INTAKE` | **貨源 AI 錄入**（文字／語音＋規格圖→逐欄結構化；建議 vision） | **MVP（S2-1.4）** |
@@ -1286,11 +1368,11 @@ Admin 種子／字典／AI 設定 → USER-A 建貨（可 AI 錄貨）、USER-B 
 
 | 欄位 | 值 |
 |------|-----|
-| 認證狀態 | **已認證 → S9-1.2（R3）** |
-| 版本 | S9-1.2（R3） |
+| 認證狀態 | **已認證 → S9-1.3（R4）** |
+| 版本 | S9-1.3（R4） |
 | 日期 | 2026-12-04（Asia/Shanghai） |
-| 依賴 | S1–S8；**R2／R2b／R3** |
-| 來源 | 同意 S9；其後 R2／R2b／R3 修訂 |
+| 依賴 | S1–S8；**R2／R2b／R3／R4** |
+| 來源 | 同意 S9；其後角色／PDF／多倉位／回簽核對修訂 |
 
 ### S9.0 目標
 
@@ -1305,8 +1387,8 @@ Admin 種子／字典／AI 設定 → USER-A 建貨（可 AI 錄貨）、USER-B 
 | 3 | 貨／客可寫狀況＋備註；可匯出**歷史日誌 PDF** |
 | 4 | 盤源可勾選欄位產**客戶產品報告 PDF**（佣金／流程／規格等可選） |
 | 5 | 貨→匹配客、客→匹配貨 可各產**匹配列表 PDF** |
-| 6 | 匹配＋篩選→聯繫→解鎖→（可選）出約草稿 |
-| 7 | Admin：參數／帳號／AI；無銷售組頁 |
+| 6 | 貨源多合約倉位各自獨立編修；出約→上傳回簽→**AI 核對報告**→人工確認 |
+| 7 | Admin：參數／帳號／AI（含核對模型）；無銷售組頁 |
 
 ### S9.2 第 2 期（節選）
 
@@ -1323,13 +1405,14 @@ Admin 種子／字典／AI 設定 → USER-A 建貨（可 AI 錄貨）、USER-B 
 | 1 | S9.1 七條（R3）＝MVP 驗收門檻 |
 | 2 | 本工作坊＋主報告＝另行開碼規格源 |
 | 3 | 第 2 期不阻塞 MVP |
-| 4 | 角色＝R2；貨源完整度＝R2b；管理主調與 PDF＝R3 |
+| 4 | 角色＝R2；完整度＝R2b；PDF＝R3；多倉位＋回簽核對＝R4 |
 
 #### S9 簽核紀錄
 
 - **2026-12-04：** 「同意 S9」→ **已認證 S9-1.0**。  
 - **2026-12-04：** 角色改兩層 → **S9-1.1（R2）**。  
-- **2026-12-04：** 團隊管理主調＋三類 PDF → **S9-1.2（R3）**。
+- **2026-12-04：** 團隊管理主調＋三類 PDF → **S9-1.2（R3）**。  
+- **2026-12-04：** 多合約倉位＋回簽 AI 核對 → **S9-1.3（R4）**。
 
 ---
 
@@ -1383,3 +1466,5 @@ Admin 種子／字典／AI 設定 → USER-A 建貨（可 AI 錄貨）、USER-B 
 | 2026-12-04 | R2b | **貨源完整度** | 允許缺項儲存；硬擋＝基本規格／數量（欄位 TBD）；所有展示標「資料不完整」 |
 | 2026-12-04 | R3 | **管理主調＋PDF** | 狀況備註日誌 PDF；盤源客戶產品報告（欄位可選）；貨↔客匹配列表 PDF |
 | 2026-12-04 | S9 | **S9-1.2（R3）** | 驗收七條對齊 R3 |
+| 2026-12-04 | R4 | **多倉位＋回簽核對** | ContractSlot 獨立編修；規則+AI 對照 canonical 出約版 |
+| 2026-12-04 | S9 | **S9-1.3（R4）** | 驗收納入多倉位與回簽核對 |
