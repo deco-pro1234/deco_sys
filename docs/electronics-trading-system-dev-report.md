@@ -785,7 +785,7 @@ type TradingContext = {
 本報告把「三角色組別隔離 + 客貨歸屬 + 規格／條件匹配 + 聯繫請求解鎖 + **每筆客／貨完整更新日誌與文件（依權限瀏覽）**」收斂成可實作方案；**部署已確認為與現網 deco_sys 分離的獨立專案**。
 
 **建議下一步（逐步認證）：**  
-走 [逐步認證工作坊](./electronics-trading-step-workshop.md)。**S2-1.1** 已納入 OpenRouter AI 出約。請回 S2.8 的 1.1 小題（無底稿是否降級、模型、附加細則形式），並審 **S3** 回 **`同意 S3`**。  
+走 [逐步認證工作坊](./electronics-trading-step-workshop.md)。**S2-1.1**（OpenRouter AI 出約）已鎖定。請審 **S3-0.1** 後回 **`同意 S3`**（或列修改）。  
 
 ---
 
