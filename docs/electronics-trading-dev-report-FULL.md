@@ -47,7 +47,8 @@
 | **使用者** | **全權業務**：貨／客管理、日誌備註、配對、各類 PDF、合約倉位、倉位內出約、智能錄貨／出約／回簽核對等；**不進入系統設定** |
 
 - 不做銷售組／組長分層；每位使用者都能建貨、建客、寫日誌、產報告。  
-- 貨源可在部分欄位未齊時先存（基本規格／數量仍須有，細節容後定）；列表會標「資料不完整」。
+- 貨源可在部分欄位未齊時先存；**儲存硬條件**為：貨品形態、品牌或型號、以及可售量或起訂量（套餐）。其餘可後補；列表會標「資料不完整」。  
+- 同一盤源可設**多組商務套餐**（不同交期／付款／單價），方便期貨與現貨盤口。
 
 ---
 
@@ -194,10 +195,11 @@
 | 鎖定 | 內容 |
 |------|------|
 | **R2** | 僅 `SYS_ADMIN`（系統設定）＋ `USER`（全權業務）。**無**銷售組／經理／銷售員分層 |
-| **R2b** | 貨源允許缺項儲存；硬擋 Save Gate＝**基本設備規格與／或數量**（欄位名單 **TBD**）；不完整貨源在**所有展示**標「**資料不完整**」 |
+| **R2b** | 貨源允許缺項儲存；硬擋 Save Gate＝**§5.2b 已鎖定**；不完整貨源在**所有展示**標「**資料不完整**」 |
+| **R2b-1.0** | **貨源輸入資料規格模版已鎖定**（依真實盤口樣例定稿；含主檔＋`SupplyPricePackage` 套餐子表） |
 | **R3** | 主調＝團隊貨／客管理；狀況＋備註時間軸；歷史日誌 PDF；匹配列表 PDF；客戶貨源報告（由 **R6** 再收斂權限） |
 | **R4** | 每筆貨源多個 `ContractSlot`，各自獨立版本鏈；回簽後 **規則 diff ＋ OpenRouter AI** 對照該倉位凍結 canonical |
-| **R5** | 他人主檔＝其他 `USER` 僅**非 PII**；~~`ContactRequest`~~／~~`DealIntent`~~ **CANCELLED／不起用**；Save Gate 名單仍 TBD；客源多倉位 **MVP 不做** |
+| **R5** | 他人主檔＝其他 `USER` 僅**非 PII**；~~`ContactRequest`~~／~~`DealIntent`~~ **CANCELLED／不起用**；客源多倉位 **MVP 不做** |
 | **R6** | 客戶貨源報告 **僅 Owner＋Admin**，每次生成可勾選欄位；AI 出約與回簽核對 **必須**在該貨源之 `ContractSlot` 內（`slotId`＋`contentRevisionId`）；**禁止跨貨源混條款** |
 
 > **工作坊 S5～S8 正文若仍寫「組／經理／聯繫請求／意向後才出約」＝歷史敘述，勿實作。**  
@@ -259,8 +261,8 @@ Browser → 新專案 App Router
 1. **兩角色：** `SYS_ADMIN`、`USER`（R2）  
 2. **不做**銷售組／經理層；業務能力不因組別再拆  
 3. 客源／貨源 CRUD（`USER` 皆可建），強制 `ownerUserId`  
-4. 貨源 **Save Gate**（基本規格／數量，欄位 **TBD**）＋允許其餘缺項儲存；全站標「資料不完整」（R2b）  
-5. 撮合約 20 項同事分類欄；客源寬鬆、貨源較具體；AI 錄貨（文字／語音＋圖）後確認寫入  
+4. 貨源 **Save Gate＋輸入模版**（**§5.2b 已鎖定**）＋允許其餘缺項儲存；全站標「資料不完整」（R2b／R2b-1.0）  
+5. 撮合欄＋貨源套餐子表 `SupplyPricePackage`；客源寬鬆、貨源較具體；AI 錄貨（文字／語音＋圖）後確認寫入  
 6. 新增／更新後自動匹配；清單可再套用手動篩選  
 7. 匹配結果：他人僅非 PII 摘要（R5）  
 8. ~~聯繫請求／意向確認／聯繫解鎖~~ → **R5 廢止，不起用**  
@@ -348,7 +350,7 @@ Browser → 新專案 App Router
 
 ```text
 USER-A 新增／更新 SupplyOffer
-  ├─ Save Gate：基本設備規格與／或數量（欄位名單 TBD）→ 未過則不可存
+  ├─ Save Gate（§5.2b）：goodsForm＋(brand|model)＋(可售量|套餐moq) → 未過則不可存
   ├─ 其餘欄位可缺 → isIncomplete=true → 全站標「資料不完整」
   ├─ 可選：AI 錄貨（文字／語音＋規格圖 → 結構化欄位 → 人確認）
   ├─ ownerUserId = A；寫 CREATED／FIELD_CHANGE 時間軸
@@ -521,7 +523,7 @@ model SpecAttribute {
   labelEn     String?
   valueType   String  // TEXT | NUMBER | ENUM | RANGE
   enumOptions Json?
-  isRequired  Boolean @default(false) // 字典提示；Save Gate 另表
+  isRequired  Boolean @default(false) // 字典提示；Save Gate 見 §5.2b
   isMatchKey  Boolean @default(true)
   sortOrder   Int     @default(0)
   category    SpecCategory @relation(fields: [categoryId], references: [id])
@@ -580,18 +582,53 @@ model SupplyOffer {
   id                 String     @id @default(uuid())
   ownerUserId        String
   status             LeadStatus @default(ACTIVE)
-  title              String
+  title              String?
+  listingCode        String?    // 內部盤號，如 1/12-HF01-B300
+  channelName        String?    // 盤口／渠道名，如 誠淵
+  // —— 設備（亦可部分落入 specValues；下列為常用強欄）——
+  goodsForm          String?    // 整機 / GPU模組 / HGX基板
+  brand              String?
+  model              String?    // 如 B300
+  chassisModel       String?    // 如 G894-SD3-AAX7 / XE9780
+  memoryLabel        String?    // 3T / 4T …
+  nicLabel           String?
+  gpuCount           Int?
+  gpuModule          String?    // 如 HGX B300 NVL8
+  cpuSpec            String?
+  storageSpec        String?
+  goodsCondition     String?    // 成品 / 半成品 …
+  burnInStatus       String?    // 未測 / 已壓測 …
+  // —— 庫存（現貨向）——
+  qtyTotal           Float?
+  qtySold            Float?
+  quantityAvailable  Float?
+  // —— 產地／交割（可拆）——
+  originRegion       String?
+  originCity         String?
+  deliveryRegion     String?
+  deliveryCity       String?
+  deliveryStatus     String?    // 已運抵交割地 …
+  // —— 主體／流程／核驗（主檔層；細則亦可在套餐）——
+  spotOrForward      String?    // 現貨 / 期貨
+  sellerEntityTier   String?    // 國資一級強主體 …
+  buyerEntityReq     String?    // 僅國企 …
+  verificationModes  String[]   @default([])
+  buyerVerifyReqs    String?
+  pickupFlow         String?
+  tradeProcessNotes  String?
+  trackRecordNote    String?
+  urgencyNote        String?
+  offerValidUntil    DateTime?
+  intermediaryFeePayer String?  // BUYER / SELLER / SPLIT
+  intermediaryFeePctMin Float?
+  intermediaryFeePctMax Float?
   supplierName       String?
   contactName        String?
   contactPhone       String?
   contactEmail       String?
-  quantityAvailable  Float?
-  unitPrice          Float?
-  currency           String     @default("USD")
-  leadTimeDays       Int?
   note               String?
-  specValues         Json
-  tradeTermCodes     String[]
+  specValues         Json?      // 長尾／字典擴充
+  tradeTermCodes     String[]   @default([])
   /** R2b：Save Gate 已過但完整度未達 → true；全站徽章「資料不完整」 */
   isIncomplete       Boolean    @default(false)
   missingFields      String[]   @default([])
@@ -600,6 +637,7 @@ model SupplyOffer {
   updatedAt          DateTime   @updatedAt
 
   owner              User @relation(fields: [ownerUserId], references: [id])
+  packages           SupplyPricePackage[]
   timelineEntries    TradingTimelineEntry[]
   matchHits          MatchHit[]
   contractSlots      ContractSlot[]
@@ -610,9 +648,91 @@ model SupplyOffer {
   @@index([isIncomplete])
   @@index([lastTimelineAt])
 }
+
+/** 同一貨源多套餐（交期／付款／單價）；期貨盤常見 */
+model SupplyPricePackage {
+  id                    String   @id @default(uuid())
+  supplyOfferId         String
+  label                 String?  // 如「8-12週預付」「4-6週信用證」
+  leadTimeText          String?  // 8-12週 / 7-10天
+  leadTimeDaysMin       Int?
+  leadTimeDaysMax       Int?
+  moq                   Float?   // 每份合同起訂
+  maxContracts          Int?     // 最多可簽 N 份
+  qtyAvailableOverride  Float?   // 若套餐自帶可售量
+  currency              String   // USD / CNY / USDT … 必填於套餐層建議
+  priceUnit             String   @default("ONE") // ONE=元；WAN=萬（入庫換算為實際金額）
+  unitPriceAmount       Float?   // 正規化後實際金額／台
+  unitPriceQuote        Float?   // 報價（正規化）
+  commissionAdd         Float?   // 「加點」如 +1（正規化）
+  unitPriceAllIn        Float?   // 到手價
+  paymentMethod         String?  // 預付 / 全額LC / …
+  prepayPercent         Float?
+  counterGuaranteePct   Float?   // 反保％
+  performanceBondPct    Float?   // 履約保函％
+  performanceBondType   String?  // 見索即付銀行保函 …
+  deliveryPenaltyPct    Float?
+  resalePenaltyPct      Float?
+  allowedLcBanks        String[] @default([])
+  priceEffectiveFrom    DateTime?
+  quoteInvalidBefore    DateTime?
+  notes                 String?
+  sortOrder             Int      @default(0)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  supply SupplyOffer @relation(fields: [supplyOfferId], references: [id])
+
+  @@index([supplyOfferId])
+}
 ```
 
-**`specValues` 用 Json：** MVP 字典定義＋JSON 值；效能不足再拆正規化表。
+**價格入庫規則：** UI 可顯示「240」「1250w」「270萬」；**庫存一律換算為實際金額**（`unitPriceAmount`）並強制選 `currency`。`priceUnit=WAN` 時 ×10,000。
+
+**`specValues` 用 Json：** 長尾／字典擴充；常用強欄優先用上表具名欄，便於 Save Gate／匹配。
+
+### 5.2b 貨源輸入資料規格模版（**R2b-1.0 · 已鎖定**）
+
+> 依據四類真實盤口樣例定稿：① 技嘉 4T 曼谷現貨（含 BOM 圖）② 戴爾 B300 3T 台灣現貨／香港交割 ③ 超微 B300 期貨多套餐（無圖）④ 技嘉 B300 4T 短交期＋國資賣方／保函罰則。
+
+#### Save Gate（硬擋 · 缺一不可存）
+
+| # | 條件 | 說明 |
+|---|------|------|
+| G1 | `goodsForm` 已填 | 整機／GPU模組／HGX基板 等 |
+| G2 | `brand` **或** `model` 至少一個非空 | 如 技嘉／Dell／超微；B300 |
+| G3 | **數量門檻**：`quantityAvailable` > 0，**或** 至少一條 `SupplyPricePackage.moq` > 0 | 現貨用可售量；期貨常用起訂量 |
+
+無規格圖／無 BOM **不擋存**。
+
+#### Completeness（缺則 `isIncomplete=true`，全站徽章「資料不完整」）
+
+下列任缺即不完整（可配置；MVP 按下表）：
+
+| 區 | 欄位 |
+|----|------|
+| 設備 | `model`、`memoryLabel`；建議再有 `chassisModel` 或 BOM 附件之一 |
+| 現貨庫存 | 若 `spotOrForward=現貨`：`quantityAvailable`；建議 `qtyTotal`／`qtySold` |
+| 地點 | `originRegion` 或 `originCity`，**以及** `deliveryRegion` 或 `deliveryCity`（產地≠交割地時必須拆欄） |
+| 套餐 | 至少一條 package 含：`currency`＋（`unitPriceAmount` 或 quote/all_in）＋付款方式或交期之一 |
+| 現貨／期貨 | `spotOrForward` |
+| 核驗／流程 | 現貨建議有 `verificationModes`；期貨建議有付款／反保或保函之一 |
+
+#### 表單分區（新建／編輯貨源 UI）
+
+1. **設備摘要** — 形態、品牌、型號、內存、網卡、機箱、GPU／CPU／存儲、成色、壓測  
+2. **庫存** — 總量／已售／可售（現貨）  
+3. **產地與交割** — 必須可拆開填  
+4. **商務套餐（可多行）** — 交期、MOQ、最多合同份數、幣種、單價（報價／加點／到手）、付款、預付％、反保％、保函、罰則、開證行、報價生效日  
+5. **主體與核驗** — 賣方主體等級、買方限制、核驗方式、买方證明要求、提貨說明  
+6. **居間與流程** — 居間％或誰出、過會／蓋章／簽字人流程、履歷備註、急單效期  
+7. **附件** — 規格圖／BOM／來源說明（AI 錄貨主輸入）  
+8. **聯絡（僅 Owner／Admin）** — 供應商名、電話、Email、內部備註  
+
+#### AI 錄貨對應
+
+文字／語音／圖 → 填主檔＋**自動拆多條 package**（同一訊息多組交期／價格時）→ 跑 Save Gate／完整度 → 確認入庫。  
+禁止臆造數量與價格；「240+1」「1250w」「270萬美金」必須經單位／幣種正規化。
 
 ### 5.4 時間軸與附件
 
@@ -1039,7 +1159,7 @@ type TradingContext = {
 **MVP 成功標準（＝工作坊 S9.1 · R6）：**
 
 1. USER 不可改系統設定；Admin 可改字典／使用者／AI  
-2. 建貨：Save Gate（欄位仍 TBD）通過可存；其餘缺項標「資料不完整」  
+2. 建貨：Save Gate（§5.2b／R2b-1.0）通過可存；其餘缺項標「資料不完整」；支援多套餐  
 3. 他人主檔僅非 PII；Owner／Admin 看完整  
 4. 客戶貨源報告：僅 Owner＋Admin，每次可選欄位；匹配列表 PDF 可用  
 5. **無**聯繫請求／意向解鎖  
@@ -1107,7 +1227,7 @@ Admin 種子／字典／AI
 | 非 PII 投影漏欄 | 隱私事故 | 單一 `visibility.ts`；單測禁止電話／Email 出現 |
 | 跨貨源混條款 | 錯約／法律風險 | 出約／核對強制 `slotId`；TC 覆蓋跨 supply 拒絕 |
 | 回簽 AI 誤報 | 誤判 | 規則＋AI 雙軌；強制人工裁定；永不自動生效 |
-| Save Gate 名單未定 | 入庫品質不一 | 行為框架先上；開碼前補欄位表（§12） |
+| 多套餐／價格單位誤解析 | 錯價入庫 | §5.2b 正規化規則；AI 禁止臆造；人工確認 |
 | 全表掃描效能 | 變慢 | MatchHit 物化；後期倒排索引 |
 | 附件直鏈洩漏 | 外泄 | 下載 action 重驗；短效 URL |
 | VIEW 刷屏 | 時間軸淹沒 | 30 分鐘去重；不刷新最後跟進日 |
@@ -1121,13 +1241,14 @@ Admin 種子／字典／AI
 
 | # | 決策 | 狀態 |
 |---|------|------|
-| 1 | **Save Gate 硬擋欄位最終名單**（基本設備規格與／或數量之具體欄） | **TBD**（開碼前必補） |
+| 1 | ~~Save Gate 硬擋欄位最終名單~~ | **已鎖定 → §5.2b／R2b-1.0** |
 | 2 | **公司／供應商名**在匹配與他人詳情：完全遮罩／首尾／全名？ | 待定 |
 | 3 | **不完整貨源**是否在匹配中額外降分或可篩除？（徽章必做） | 待定 |
 | 4 | **倉庫正式名**、是否 SSO、DB 實例命名 | 待定（不阻 MVP 骨架） |
 | 5 | **AI 匹配**是否第 2 期正式開啟（插件已預留） | 預設第 2 期 |
+| 6 | 盤口「w／萬」預設幣種（CNY vs USD）當訊息未寫明時 | 待定（UI 必選；不可默認猜） |
 
-**已鎖定、勿再問：** 兩角色、無銷售組、無聯繫解鎖、無「意向後才出約」、客戶報告僅 Owner＋Admin、出約／核對綁定貨源倉位、客源多倉位 MVP 不做、與 deco_sys 分專案。
+**已鎖定、勿再問：** 兩角色、無銷售組、無聯繫解鎖、無「意向後才出約」、客戶報告僅 Owner＋Admin、出約／核對綁定貨源倉位、客源多倉位 MVP 不做、與 deco_sys 分專案、**貨源 Save Gate／輸入模版（§5.2b）**。
 
 ---
 
@@ -1136,11 +1257,11 @@ Admin 種子／字典／AI
 | 序 | 任務 | 產出 |
 |----|------|------|
 | **T0** | 建立**新倉庫**、環境變數（含 OpenRouter 殼）、CI、README | 空專案可部署 |
-| **T1** | Prisma：User(role)、CustomerLead、SupplyOffer(`isIncomplete`)、Spec／TradeTerm、MatchHit、Timeline／Attachment、**ContractSlot／Version**、DealContract、SignedContractSubmission、SupplyClientReport；**無** SalesTeam／ContactRequest | migration 可跑 |
+| **T1** | Prisma：User(role)、CustomerLead、SupplyOffer（§5.2b 欄＋`isIncomplete`）、**SupplyPricePackage**、Spec／TradeTerm、MatchHit、Timeline／Attachment、**ContractSlot／Version**、DealContract、SignedContractSubmission、SupplyClientReport；**無** SalesTeam／ContactRequest | migration 可跑 |
 | **T2** | 登入殼＋TopNav（貨源／客源／匹配／Admin）；i18n zh-CN | 選單可見；無 `/contacts`／`/team` |
 | **T3** | `permissions.ts`＋`visibility.ts`＋單元測試（他人無 PII；報告權限；slot 隔離） | TC 綠 |
 | **T4** | Admin：使用者、字典種子、AI 模型覆寫／開關、重建匹配 | 可演示設定 |
-| **T5** | 客／貨 CRUD＋Save Gate 框架＋「資料不完整」＋AI 錄貨（可先手填後接 AI） | USER 可登錄 |
+| **T5** | 客／貨 CRUD＋**§5.2b Save Gate／套餐子表**＋「資料不完整」＋AI 錄貨（可先手填後接 AI） | USER 可登錄 |
 | **T5b** | 時間軸 UI：NOTE／STATUS／diff／附件／VIEW（僅 Owner＋Admin）＋歷史日誌 PDF | 日誌可用 |
 | **T6** | `matchEngine`＋MatchHit＋匹配 UI／匹配列表 PDF | 新增後出清單 |
 | **T7** | 貨源多倉位 CRUD＋版本；倉位頁路由 | 兩倉位互不覆蓋 |
@@ -1153,7 +1274,7 @@ Admin 種子／字典／AI
 
 本文件是 **GPU／AI 伺服器電子交易系統** 的 **R6 開碼權威**：兩角色團隊 CRM、自動撮合、多類 PDF、貨源多合約倉位、**倉位綁定**的 AI 出約與回簽核對、他人僅非 PII。與 deco_sys **分專案**實作。
 
-**下一步：** 依 §13 T0 起在新倉庫開碼；驗收以 **S9.1（R6）** 七條為門檻；Save Gate 欄位表（§12 #1）開碼前補齊。工作坊 S5～S8 若與本文件衝突，**以本文件與文首 R2～R6 為準**。
+**下一步：** 依 §13 T0 起在新倉庫開碼；驗收以 **S9.1（R6）** 七條為門檻；貨源輸入依 **§5.2b（R2b-1.0）**。工作坊 S5～S8 若與本文件衝突，**以本文件與文首 R2～R6 為準**。
 
 ---
 
@@ -1258,7 +1379,7 @@ Admin 種子／字典／AI
 
 > ## ⛔ 開碼權威／歷史勿實作
 >
-> **實作依據（僅此）：** 文首 **R2～R6** 橫幅 ＋ **S2.9**（AI 錄貨）＋ **S9.1**（MVP 驗收）＋ 主報告 **§2–§13**。  
+> **實作依據（僅此）：** 文首 **R2～R6** 橫幅 ＋ **S2.9**（AI 錄貨）＋ **S9.1**（MVP 驗收）＋ 主報告 **§2–§13**（含 **§5.2b 貨源輸入模版**）。  
 > **一律勿實作：** `ContactRequest`、`DealIntent`、`SalesTeam`、經理／組頁、**REP 不可建貨**、聯繫解鎖 PII、全域 `/deals` 當預設出約台、跨貨源混用條款／附件。  
 > **歷史段落：** **S5 全文**，以及任何與 **R5／R6** 矛盾的「已鎖定決策」——僅留作討論紀錄，**不作開碼契約**。  
 > 下文若仍出現「聯繫／意向／組長／本組經理／解鎖電話」，預設視為**已廢止**，除非該句已標「現行／R2～R6」。
@@ -1342,9 +1463,9 @@ SupplyOffer（本筆貨源）
 | 隔離 | 嚴格按 `supplyId`＋`slotId`；禁止跨貨源／跨倉位默認混稿 |
 | 詳見 | **R6.2** |
 
-### R5.4 仍待定
+### R5.4 Save Gate／完整度
 
-- **Save Gate／Completeness 欄位最終名單** → **繼續待定**（開碼前另表確認；行為框架維持 R2b）。
+- **已鎖定 → R2b-1.0／主報告 §5.2b**（不再待定）。
 
 ### R5.5 「客源多倉位」說明（非新需求，是先前預留）
 
@@ -2074,34 +2195,28 @@ Admin 建立 SalesTeam
 | 體積限制 | 單圖大小／張數上限（建議 ≤5 張、單張壓縮）；超限友善錯誤 |
 | 稽核 | 記 model、是否含圖、耗時、是否確認入庫；不把圖永久堆在暫存 |
 
-#### S2.9.3 貨源必填、可缺存檔與「資料不完整」標示（**R2b · 已鎖定方向**）
+#### S2.9.3 貨源必填、可缺存檔與「資料不完整」標示（**R2b-1.0 · 已鎖定**）
+
+> **權威細表：** 主報告 **§5.2b**。本節為摘要；衝突以 §5.2b 為準。
 
 **產品決策（已定）：**
 
-1. **允許**在部分資料缺失時仍**儲存**貨源（不必等「理想必填」全齊）。  
-2. **硬擋儲存**的條件僅限：**基本設備規格**與／或**數量**這類核心欄——**具體欄位清單容後再定**（開碼前補一張「Save Gate 欄位表」即可）。  
-3. 已儲存但未達「資料完整」定義的貨源，在**所有展示**（本人列表、匹配摘要、詳情頁標題區、Admin 稽核列表等）必須**列明「資料不完整」**。  
-4. AI 錄貨步驟④改為：**硬擋欄**未齊 → 不可確認入庫；其餘缺項 → 可入庫但帶不完整標誌，並繼續顯示「尚缺：…」。
+1. **允許**在部分資料缺失時仍**儲存**貨源。  
+2. **Save Gate（硬擋）已定：** `goodsForm` ＋（`brand` **或** `model`）＋（`quantityAvailable`>0 **或** 至少一條套餐 `moq`>0）。  
+3. 未達完整度 → 全站標「資料不完整」。無 BOM／規格圖 **不擋存**。  
+4. 同一盤口多組交期／付款／單價 → **`SupplyPricePackage` 多行套餐**，勿只塞一個字串價。  
+5. 價格一律正規化為實際金額＋強制幣種；「w／萬／+1 加點」在入庫前換算。
 
-**暫定分層（欄位細節 TBD，實作留配置表 `supplyCompleteness`）：**
+| 層 | 行為 | 欄位 |
+|----|------|------|
+| **Save Gate** | 缺則不可存 | 見上 G1–G3 |
+| **Completeness** | 可存但徽章 | 型號／內存、產地與交割（可拆）、現貨可售或套餐幣種＋價＋付款／交期、`spotOrForward`；詳見 §5.2b |
+| **提示 only** | 建議補 | CPU／存儲明細、開證行、罰則、居間、流程備註等 |
 
-| 層 | 行為 | 欄位（**容後定案**；下表僅示意） |
-|----|------|----------------------------------|
-| **Save Gate（硬擋）** | 缺則**不可儲存** | 示意：數量；基本規格中至少品牌／型號／形態之一組——**以最終定案表為準** |
-| **Completeness（完整度）** | 缺則仍可存，但標「資料不完整」 | 示意：標題、現貨／期貨、幣種／付款、內存、網卡、地區、單價、來源約等 |
-| **提示 only** | UI 建議補填，不影響標誌亦可 | 長尾欄 |
+**資料模型：** `SupplyOffer`＋`SupplyPricePackage`＋`isIncomplete`／`missingFields[]`（§5.2b Prisma）。  
+**匹配：** 不完整貨源仍可進候選（MVP）；徽章必顯。是否降權 → §12 待定。
 
-**資料模型建議：**
-
-- `SupplyOffer.isIncomplete: boolean`（或由規則即時計算 `completenessScore`／`missingFields[]`）  
-- 列表／匹配序列化**一律**帶 `isIncomplete`＋可選 `missingFieldLabels[]`（給 UI 徽章）  
-- 匹配引擎：**不完整貨源仍可進候選**（MVP）；UI 必須顯示徽章。是否降權 → 容後／第 2 期。
-
-**與 AI 錄貨銜接：** ③④ 顯示缺項；⑤ 僅校驗 Save Gate；通過即可寫庫並寫入不完整狀態。
-
-**觸發時機：** AI 分析後、失焦、按儲存；儲存成功後各展示面讀 `isIncomplete`。
-
-**待決（明確掛起）：** Save Gate 與 Completeness 的**最終欄位名單**——產品／業務另表確認後回寫本節版本號。
+**與 AI 錄貨：** ③④ 顯示缺項；⑤ 僅校驗 Save Gate；多套餐自動拆行。
 
 #### S2 簽核／修訂紀錄
 
@@ -2109,7 +2224,8 @@ Admin 建立 SalesTeam
 - **2026-12-04：** 要求 OpenRouter AI 介入出約 → **已認證修訂 S2-1.1**（D7–D12）。  
 - **2026-12-04：** 團隊新增：REP 不可建貨、AI 錄貨、必填／缺項 → **已認證修訂 S2-1.2**（S2.9）。  
 - **2026-12-04：** 鎖定 AI 錄貨流程（語音／貼文→欄位分析→清單核對→補齊必填→確認入庫）→ **S2-1.3**。  
-- **2026-12-04：** ① 加入圖像辨識：文字／語音＋規格圖一併給 AI → **S2-1.4**。
+- **2026-12-04：** ① 加入圖像辨識：文字／語音＋規格圖一併給 AI → **S2-1.4**。  
+- **2026-12-04：** 依四則真實盤口樣例鎖定貨源輸入模版與 Save Gate → **R2b-1.0／主報告 §5.2b**。
 
 ---
 
@@ -2665,7 +2781,7 @@ DealIntent CONFIRMED
 | TC-S7-11 | Admin 讀他人完整明細 | **允許** | **仍成立** |
 | TC-S7-12 | 未設置 `OPENROUTER_API_KEY` 時觸發出約 | **降級／友善錯誤**；不洩 key | **仍成立** |
 | TC-S7-13 | （歷史）REP 不可建貨 | 拒絕 | **FALSE（R2：USER 可建）** |
-| TC-S7-14 | 貨源缺 Save Gate | 行為見 R2b（欄位名單仍待定） | 框架仍參考 |
+| TC-S7-14 | 貨源缺 Save Gate | 拒絕儲存（§5.2b G1–G3） | 現行 |
 | TC-S7-15 | AI 錄貨僅回草稿、未確認不落庫 | 庫無新 ACTIVE 貨 | **仍成立（S2.9）** |
 
 ### S7.6 已鎖定決策（同意 S7＋1.1 修訂）
@@ -2783,7 +2899,7 @@ Admin 種子／字典／AI 設定
 | # | 劇本 |
 |---|------|
 | 1 | USER 不可改系統設定；Admin 可改字典／使用者／AI |
-| 2 | 建貨：Save Gate（欄位**仍待定**）通過可存；其餘缺項標「資料不完整」 |
+| 2 | 建貨：Save Gate（**§5.2b／R2b-1.0**）通過可存；其餘缺項標「資料不完整」；支援多套餐 |
 | 3 | 他人主檔僅非 PII；Owner／Admin 看完整 |
 | 4 | 客戶貨源報告：僅 Owner＋Admin，每次可選欄位；匹配列表 PDF |
 | 5 | **無**聯繫請求／意向解鎖 |
@@ -2805,7 +2921,7 @@ Admin 種子／字典／AI 設定
 | 1 | S9.1 七條（R3）＝MVP 驗收門檻 |
 | 2 | 本工作坊＋主報告＝另行開碼規格源 |
 | 3 | 第 2 期不阻塞 MVP |
-| 4 | 以 R2～R6 為準；Save Gate 欄位名單仍待定 |
+| 4 | 以 R2～R6 為準；貨源輸入／Save Gate 以 **§5.2b（R2b-1.0）** 為準 |
 
 #### S9 簽核紀錄
 
@@ -2872,4 +2988,5 @@ Admin 種子／字典／AI 設定
 | 2026-12-04 | R6 | **報告權限＋倉位出約** | 客戶貨源報告僅 Owner＋Admin；出約／核對必須在貨源 ContractSlot 內 |
 | 2026-12-04 | S9 | **S9-1.5（R6）** | 驗收對齊 R6 |
 | 2026-12-04 | — | **全規格 scrub（可安全開碼）** | 主報告重寫為 R6 權威；清掉組／聯繫／全域出約殘句；工作坊標歷史勿實作；重出 PDF |
+| 2026-12-04 | R2b-1.0 | **貨源輸入模版鎖定** | Save Gate G1–G3；主檔＋SupplyPricePackage；完整度表；依四則真實盤口樣例 |
 | 2026-12-04 | 工作坊 | **開碼安全 scrub** | 文首權威 callout；R2／R3／R4.2／總覽／S2.7–S2.8／S3–S8 對齊 R5／R6；S5 整章標歷史；SignedContractSubmission 挂 slotId＋contentRevisionId |
