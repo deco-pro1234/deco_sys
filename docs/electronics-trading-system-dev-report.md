@@ -1,7 +1,8 @@
 # 電子零件交易系統 — 詳細開發報告
 
-> **狀態：** 規劃完成，待確認後進入第 1 期實作  
-> **日期：** 2026-12-04（Asia/Shanghai）  
+> **狀態：** 規劃完成（已納入客／貨完整更新日誌），待確認後進入第 1 期實作  
+> **日期：** 2026-12-04（Asia/Shanghai）；同日補充分：更新日誌／附件／權限瀏覽  
+
 > **定位：** 在現有 deco_sys（Next.js + Prisma + PostgreSQL）上新增「電子零件交易」插件模組  
 > **文件用途：** 作為開工前的產品／技術共識文件；確認後即可拆 sprint 寫碼
 
@@ -9,7 +10,7 @@
 
 ## 0. 一句話目標
 
-讓每位銷售員（及下游客戶 Agent）能登錄**貨源（盤源）**與**客源**，系統依**產品規格 + 交易條件**自動配對；配對成功後，貨源所屬人可向客源所屬銷售員發起**聯繫請求**，促成跨組／同組交易，同時用三層角色與組別邊界保護敏感客戶明細。
+讓每位銷售員（及下游客戶 Agent）能登錄**貨源（盤源）**與**客源**，系統依**產品規格 + 交易條件**自動配對；配對成功後，貨源所屬人可向客源所屬銷售員發起**聯繫請求**，促成跨組／同組交易，同時用三層角色與組別邊界保護敏感客戶明細。每一筆客／貨皆具備**完整更新日誌**（類似地產系統的盤源／客人跟進紀錄），依權限等級可瀏覽整個歷史、更新事項與附件文件。
 
 ---
 
@@ -29,6 +30,7 @@
 | 難以發現跨人機會 | 規格＋交易條件自動匹配 |
 | 跨組想合作但怕泄密 | 匹配結果先遮罩；經「聯繫請求」再揭露必要資訊 |
 | 組長要管自己人、不能管別人組 | 組別邊界 + 角色權限矩陣 |
+| 跟進過程無跡可查 | 每筆客／貨完整時間軸日誌＋附件；依權限瀏覽 |
 
 ### 1.3 與現有 deco_sys 的關係
 
@@ -57,7 +59,8 @@ Browser
 5. 新增貨源後自動匹配全庫客源；新增客源後可反向匹配貨源（對稱建議）  
 6. 匹配結果清單（遮罩隱私）  
 7. 「要求聯繫」工作流：請求 → 對方同意／拒絕 → 必要聯絡資訊解鎖  
-8. 管理員：帳號、組別、字典、插件開關、全庫稽核視圖  
+8. **每筆客源／貨源的完整更新日誌（時間軸）**：欄位變更、跟進備註、狀態變更、匹配／聯繫事件、附件文件；依權限瀏覽全文或摘要  
+9. 管理員：帳號、組別、字典、插件開關、全庫稽核視圖  
 
 ### 2.2 明確不做（Out of Scope · 第 1～2 期）
 
@@ -78,6 +81,8 @@ Browser
 | 交易條件 | `TradeTerm` | LC／現金／預付等 |
 | 匹配結果 | `MatchHit` | 某盤對某客的配對分數與快照 |
 | 聯繫請求 | `ContactRequest` | 撮合聯絡工作流 |
+| 更新日誌／跟進紀錄 | `TradingTimelineEntry` | 類似地產盤源／客人的更新日子；含事項與文件 |
+| 日誌附件 | `TradingAttachment`（或複用 `Attachment`） | 規格單、報價、LC 影本等掛在某次更新 |
 | 銷售組 | `SalesTeam` | 經理管轄的一組銷售員 |
 
 > 文中「早上」依語境解讀為「銷售員」筆誤；若另有「早班／班次」意義，請於確認清單中更正。
@@ -115,6 +120,10 @@ Browser
 | 看全系統匹配摘要（遮罩） | ✓ | ✓ | ✓ | ✓ |
 | 發起聯繫請求 | ✓ | ✓ | ✓ | ✓ |
 | 同意／拒絕指向自己客／貨的請求 | ✓ | ✓（可代組員） | — | ✓ |
+| **瀏覽自己客／貨完整更新日誌＋文件** | ✓ | ✓ | ✓ | ✓ |
+| **瀏覽本組成員客／貨完整更新日誌＋文件** | — | ✓ | — | ✓ |
+| **瀏覽他組客／貨完整更新日誌＋文件** | — | — | — | ✓ |
+| 聯繫已同意後：看對方客／貨「公開級」日誌摘要 | ✓（摘要） | ✓（摘要） | ✓（摘要） | ✓ |
 | 建立／調整銷售組、指派成員 | — | 僅本組名稱等輕量 | — | ✓ |
 | 停用／重置組內帳號 | — | 建議僅「申請」；正式停用由 Admin | — | ✓ |
 | 維護規格／交易條件字典 | — | 唯讀建議 | — | ✓ |
@@ -166,6 +175,55 @@ PENDING ──同意──► ACCEPTED ──（可選）──► DEAL_OPEN ─
 - 站內通知表 `TradingNotification` + 頂欄紅點  
 - Email（可複用 Resend）可選  
 - WhatsApp 推播列後期  
+
+### 4.5 客源／貨源完整更新日誌（地產式跟進時間軸）
+
+對齊地產 CRM「每一個盤源／客人都有更新日子」的做法：每一筆 `CustomerLead`／`SupplyOffer` 都有一條**不可刪改主軸的時間軸**（可標註作廢，但不物理抹除），記錄「誰在何時做了什麼、改了什麼、附了什麼文件」。
+
+#### 4.5.1 會寫入日誌的事件類型
+
+| eventType | 觸發時機 | 主要內容 |
+|-----------|----------|----------|
+| `CREATED` | 新建客／貨 | 初始欄位快照 |
+| `FIELD_CHANGE` | 編輯標題、規格、價格、數量、交易條件等 | `diff`：before／after（欄位級） |
+| `STATUS_CHANGE` | ACTIVE↔PAUSED／CLOSED／ARCHIVED | 舊／新狀態＋原因備註 |
+| `NOTE` | 人工跟進備註（電話、會面、報價進度） | 正文＋可選附件 |
+| `ATTACHMENT` | 單獨上傳文件（規格書、報價單、LC 影本等） | 檔名、類型、大小 |
+| `MATCH_REFRESH` | 匹配重算產生／失效命中 | 摘要分數變化（可精簡） |
+| `CONTACT_REQUEST` | 發起／同意／拒絕聯繫 | 狀態與對方顯示名（敏感欄位仍受可見性約束） |
+| `OWNER_TRANSFER` | 移交歸屬（Admin／經理，第 2 期） | 舊／新 owner |
+| `SYSTEM` | 逾時、自動封存等 | 系統說明 |
+
+#### 4.5.2 寫入規則（硬性）
+
+1. **所有寫入必須走同一 helper**（如 `appendTimelineEntry`），禁止業務 action 直接改主檔卻不寫日誌。  
+2. **CRUD 與日誌同事務**：主檔更新成功 ↔ 至少一筆 timeline；失敗則整筆回滾。  
+3. **欄位變更必帶 structured diff**（JSON），UI 可渲染「價格 1.2→1.0」「交易條件 +LC」。  
+4. **附件綁定 entry**（亦可同時關聯主檔），下載權限與該 entry／主檔可見性一致。  
+5. **禁止物理刪除** timeline（MVP）；僅 Admin 可 `voided=true` 並留 void 原因。  
+6. **「最後更新」展示**：列表顯示 `lastTimelineAt`／最後一筆 NOTE 或 FIELD_CHANGE 摘要，類似地產盤源的「最後跟進日」。
+
+#### 4.5.3 依權限瀏覽歷史（可見性）
+
+| 瀏覽者 | 可見範圍 |
+|--------|----------|
+| Owner | 該筆**完整**時間軸＋全部附件＋完整 diff |
+| 本組經理 | 同 Owner（本組成員的客／貨） |
+| 系統管理員 | 全庫完整時間軸 |
+| 聯繫已同意之對方 | 僅 **PUBLIC／SHARED** 級事件摘要（例如狀態變為 CLOSED、公開備註）；**不含**內部 NOTE、完整聯絡 diff、未分享附件 |
+| 匹配清單訪客／他組未授權 | **不可**打開時間軸；最多見列表上的「N 日前有更新」這類非敏感 meta |
+| 他組經理（無關） | 同未授權 |
+
+> **建議決策：** 內部跟進 NOTE 預設 `visibility = INTERNAL`；owner 可將單條標為 `SHARED`，聯繫同意後對方才看得到該條。附件同理可標 INTERNAL／SHARED。
+
+#### 4.5.4 詳情頁 UI（建議）
+
+詳情頁固定兩個主 Tab（或左右欄）：
+
+1. **概要** — 當前規格、條件、匹配、聯繫  
+2. **更新日誌** — 由新到舊的時間軸：日期、操作者、事件類型 Pill、diff／正文、附件縮圖／下載  
+
+支援篩選：僅備註／僅變更／僅文件／僅聯繫相關。
 
 ---
 
@@ -272,13 +330,17 @@ model CustomerLead {
   // 規格以 JSON 存屬性 map；亦可正規化到 LeadSpecValue 表
   specValues      Json
   tradeTermCodes  String[]   // ["LC","TT"]
+  /** 冗餘：最後一筆有效 timeline 時間，便於列表「最後跟進」排序 */
+  lastTimelineAt  DateTime?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
   owner User @relation(...)
+  timelineEntries TradingTimelineEntry[]
   @@index([status, updatedAt])
   @@index([ownerUserId])
   @@index([teamId])
+  @@index([lastTimelineAt])
 }
 
 model SupplyOffer {
@@ -298,20 +360,102 @@ model SupplyOffer {
   note            String?
   specValues      Json
   tradeTermCodes  String[]
+  lastTimelineAt  DateTime?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
   owner User @relation(...)
+  timelineEntries TradingTimelineEntry[]
   @@index([status, updatedAt])
   @@index([ownerUserId])
   @@index([teamId])
+  @@index([lastTimelineAt])
 }
 ```
 
 **為何 `specValues` 先用 Json：**  
 電子零件屬性多變；MVP 用字典定義 + JSON 值，匹配引擎讀 `isMatchKey` 屬性比對。若查詢效能不足，第 2 期再拆 `LeadSpecValue(leadId, attrKey, valueNormalized)` 並加 GIN／B-tree 索引。
 
-### 5.4 匹配與聯繫
+### 5.4 更新日誌與附件（地產式時間軸）
+
+```prisma
+enum TimelineEventType {
+  CREATED
+  FIELD_CHANGE
+  STATUS_CHANGE
+  NOTE
+  ATTACHMENT
+  MATCH_REFRESH
+  CONTACT_REQUEST
+  OWNER_TRANSFER
+  SYSTEM
+}
+
+enum TimelineVisibility {
+  INTERNAL  // 僅 owner／本組經理／Admin
+  SHARED    // 聯繫已同意之對方亦可見（摘要規則仍可再裁剪）
+  PUBLIC    // 預留給未來更廣分享；MVP 少用
+}
+
+model TradingTimelineEntry {
+  id              String             @id @default(uuid())
+  /** CUSTOMER_LEAD | SUPPLY_OFFER */
+  subjectType     String
+  customerLeadId  String?
+  supplyOfferId   String?
+  eventType       TimelineEventType
+  visibility      TimelineVisibility @default(INTERNAL)
+  title           String?            // 短標，如「更新單價」「電話跟進」
+  body            String?            // NOTE／說明
+  /** 欄位級 diff：[{ field, before, after }] */
+  diff            Json?
+  /** 關聯聯絡請求、匹配等可選外鍵（字串 id 即可） */
+  relatedEntityType String?
+  relatedEntityId   String?
+  voided          Boolean            @default(false)
+  voidedAt        DateTime?
+  voidedByUserId  String?
+  voidReason      String?
+  actorUserId     String
+  createdAt       DateTime           @default(now())
+
+  customerLead CustomerLead? @relation(fields: [customerLeadId], references: [id], onDelete: Cascade)
+  supplyOffer  SupplyOffer?  @relation(fields: [supplyOfferId], references: [id], onDelete: Cascade)
+  actor        User          @relation(...)
+  attachments  TradingAttachment[]
+
+  @@index([customerLeadId, createdAt])
+  @@index([supplyOfferId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@index([eventType, createdAt])
+}
+
+model TradingAttachment {
+  id             String   @id @default(uuid())
+  timelineId     String
+  /** 亦可冗餘掛主檔，方便「全部文件」聚合視圖 */
+  customerLeadId String?
+  supplyOfferId  String?
+  fileUrl        String
+  fileName       String
+  mimeType       String?
+  sizeBytes      Int
+  visibility     TimelineVisibility @default(INTERNAL)
+  uploadedById   String
+  createdAt      DateTime @default(now())
+
+  timeline   TradingTimelineEntry @relation(fields: [timelineId], references: [id], onDelete: Cascade)
+  uploadedBy User @relation(...)
+
+  @@index([timelineId])
+  @@index([customerLeadId])
+  @@index([supplyOfferId])
+}
+```
+
+> 亦可評估複用現有全域 `Attachment` 並加 `tradingTimelineId`；若欄位已過載，獨立 `TradingAttachment` 更清晰。MVP 建議**獨立表**，下載走 trading 專用 action 以強制可見性。
+
+### 5.5 匹配與聯繫
 
 ```prisma
 model MatchHit {
@@ -358,7 +502,7 @@ model ContactRequest {
 }
 ```
 
-### 5.5 可見性分層（欄位級）
+### 5.6 可見性分層（欄位級）
 
 | 欄位群 | 公開匹配摘要 | Owner／本組經理 | 聯繫已同意雙方 | Admin |
 |--------|:------------:|:---------------:|:--------------:|:-----:|
@@ -368,6 +512,9 @@ model ContactRequest {
 | 內部備註 note | — | ✓ | —（預設） | ✓ |
 | 所屬銷售員顯示名 | ✓ | ✓ | ✓ | ✓ |
 | 所屬組名 | 可選 | ✓ | ✓ | ✓ |
+| **完整更新日誌＋INTERNAL 附件** | — | ✓ | — | ✓ |
+| **SHARED／公開級日誌摘要＋SHARED 附件** | — | ✓ | ✓ | ✓ |
+| **列表「最後跟進日」meta** | 可選（無正文） | ✓ | ✓ | ✓ |
 
 ---
 
@@ -390,7 +537,7 @@ model ContactRequest {
 | 數量區間重疊 | 15 | 區間有交集加分；無交集可降權或硬過濾（可配置） |
 | 交期／價格相容 | 10 | 軟性加分 |
 | 同組加成（可選） | 5 | 同組優先但不獨佔 |
-| 資料新鮮度 | 5 | 最近更新略加分 |
+| 資料新鮮度 | 5 | 依 `lastTimelineAt`／最近跟進略加分 |
 
 **最低分門檻：** 例如 `score >= 40` 才寫入 MatchHit，避免噪音。
 
@@ -408,6 +555,7 @@ model ContactRequest {
 | `src/lib/trading/matchEngine.ts` | 計分與硬過濾 |
 | `src/lib/trading/visibility.ts` | 欄位級可見性 |
 | `src/lib/trading/permissions.ts` | 角色／組別守衛 |
+| `src/lib/trading/timeline.ts` | `appendTimelineEntry`、diff 產生、列表過濾 |
 | `src/app/actions/trading/*.ts` | Server Actions 入口 |
 
 ---
@@ -420,9 +568,9 @@ model ContactRequest {
 |------|------|------|
 | `/trading` | 全員 | 儀表板：我的待處理聯繫、最近匹配 |
 | `/trading/supplies` | 全員 | 我的貨源列表＋新增 |
-| `/trading/supplies/[id]` | 依可見性 | 詳情＋匹配客源清單 |
+| `/trading/supplies/[id]` | 依可見性 | 詳情＋匹配客源清單＋**更新日誌 Tab** |
 | `/trading/customers` | 全員 | 我的客源列表＋新增 |
-| `/trading/customers/[id]` | 依可見性 | 詳情＋匹配貨源 |
+| `/trading/customers/[id]` | 依可見性 | 詳情＋匹配貨源＋**更新日誌 Tab** |
 | `/trading/matches` | 全員 | 跨資料的匹配收件匣（可選） |
 | `/trading/contacts` | 全員 | 聯繫請求收／發件 |
 | `/trading/team` | 經理 | 本組成員與組內總覽 |
@@ -440,6 +588,8 @@ model ContactRequest {
 2. **匹配結果列：** 分數 Pill、條件交集、遮罩公司名、「要求聯繫」  
 3. **聯繫對話：** 留言、同意／拒絕、同意後顯示聯絡卡  
 4. **經理組頁：** 成員列表、組內客／貨數量統計（**不含**他組 drill-down）  
+5. **更新日誌時間軸：** 類似地產盤源跟進；新增備註、上傳文件、檢視 diff；依權限過濾 INTERNAL／SHARED  
+6. **列表「最後跟進」：** 顯示 `lastTimelineAt` 與最近一筆短摘要（權限不足時僅日期）  
 
 ---
 
@@ -474,6 +624,7 @@ type TradingContext = {
 
 - **服務端強制**可見性；禁止只靠前端藏欄位  
 - 聯繫同意前 API 不得回傳電話／Email  
+- **時間軸／附件下載**必須重跑權限（不可僅憑 attachmentId 匿名下載）  
 - 稽核日誌：誰在何時查看了解鎖後的聯絡資訊（第 1 期末或第 2 期）  
 - 速率限制：批量刮取匹配清單（後期）  
 
@@ -496,9 +647,10 @@ type TradingContext = {
 6. ContactRequest PENDING／ACCEPTED／REJECTED  
 7. 站內通知（最小）  
 8. 經理本組唯讀總覽  
+9. **客／貨完整更新日誌：** 自動 `CREATED`／`FIELD_CHANGE`／`STATUS_CHANGE`、手動 `NOTE`、附件上傳；詳情頁時間軸；依權限過濾  
 
 **MVP 成功標準：**  
-銷售員 A 登錄一筆貨源後，能在 3 秒內看到系統內匹配客源列表；對 B 的客源發請求，B 同意後雙方互見聯絡方式；C（他組經理）無法打開 B 的客源完整明細。
+銷售員 A 登錄一筆貨源後，能在 3 秒內看到系統內匹配客源列表；對 B 的客源發請求，B 同意後雙方互見聯絡方式；C（他組經理）無法打開 B 的客源完整明細與**完整更新日誌**。A 每次改價或加備註／上傳文件後，時間軸可見完整歷史；本組經理可瀏覽組員盤源的全部更新與文件。
 
 ### 第 2 期 — 強化撮合
 
@@ -508,6 +660,7 @@ type TradingContext = {
 - 匹配重算 job、stale 標記  
 - 稽核誰看過解鎖聯絡  
 - OCR／貼上規格文字半自動填表  
+- 時間軸：SHARED 標記細化、對方可見摘要、匯出跟進 PDF  
 
 ### 第 3 期 — 成交閉環（可選）
 
@@ -550,6 +703,8 @@ MVP 可先只上「通用電子料」一類：`partNumber`（必填、主匹配�
 | 全表掃描效能 | 資料量大時變慢 | MatchHit 物化；後期屬性倒排索引 |
 | 角色與現有 isAdmin 混亂 | 權限洞 | `requireTradingContext` 單一入口；文件化 |
 | 經理越權他組 | 合規 | 整合測試覆蓋「他組 403」 |
+| 更新日誌漏寫／可刪改 | 審計失效 | 同事務 helper；禁止物理刪；void 需 Admin |
+| 附件直鏈洩漏 | 檔案外泄 | 下載 action 重驗權限；SIGNED URL 短效 |
 
 ---
 
@@ -565,6 +720,9 @@ MVP 可先只上「通用電子料」一類：`partNumber`（必填、主匹配�
 8. **初始字典：** 先通用一類，還是一次上半導體＋被動？  
 9. **下游 Agent：** 是否需要「外部 Agent API／服務帳」在第 1 期，或僅內部銷售帳？  
 10. **成交後是否進帳本：** 第 1 期不做，是否接受？  
+11. **更新日誌對已同意對方：** 僅 SHARED 條目，還是連 STATUS_CHANGE 也自動可見？  
+12. **附件預設可見性：** 一律 INTERNAL（推薦），或上傳時可選 SHARED？  
+13. **經理可否代組員寫跟進 NOTE：** 是／否？  
 
 ---
 
@@ -572,24 +730,25 @@ MVP 可先只上「通用電子料」一類：`partNumber`（必填、主匹配�
 
 | 序 | 任務 | 產出 |
 |----|------|------|
-| T1 | Prisma：SalesTeam／Membership／Lead／Offer／Match／Contact + migration | schema 可 migrate |
+| T1 | Prisma：SalesTeam／Membership／Lead／Offer／Match／Contact／**Timeline／Attachment** + migration | schema 可 migrate |
 | T2 | `plugins.ts` 加 trading；TopNav／i18n | 選單可見 |
-| T3 | `permissions.ts` + `visibility.ts` + 單元測試 | 他組 403 有測 |
+| T3 | `permissions.ts` + `visibility.ts` + 單元測試 | 他組 403 有測（含時間軸／附件） |
 | T4 | Admin：組與成員、字典種子 | 可建兩個組做演示 |
-| T5 | 客／貨 CRUD 頁 | 銷售員可登錄 |
+| T5 | 客／貨 CRUD 頁（寫入必帶 timeline） | 銷售員可登錄 |
+| T5b | **時間軸 UI + NOTE／上傳附件 + diff 顯示** | 地產式更新日誌可用 |
 | T6 | `matchEngine` + 寫入 MatchHit | 新增貨源後出清單 |
 | T7 | ContactRequest 流 + 通知 | 同意後互見聯絡 |
-| T8 | 經理 `/trading/team` | 本組總覽 |
+| T8 | 經理 `/trading/team` | 本組總覽（含組員最後跟進） |
 | T9 | 演示腳本／種子用戶 | A/B/C 三角色走通 MVP 成功標準 |
 
 ---
 
 ## 14. 結論與下一步
 
-本報告把「三角色組別隔離 + 客貨歸屬 + 規格／條件匹配 + 聯繫請求解鎖」收斂成可實作的插件方案，並對齊現有 deco_sys 技術棧。
+本報告把「三角色組別隔離 + 客貨歸屬 + 規格／條件匹配 + 聯繫請求解鎖 + **每筆客／貨完整更新日誌與文件（依權限瀏覽）**」收斂成可實作的插件方案，並對齊現有 deco_sys 技術棧。
 
 **建議下一步：**  
-請就 §12 決策清單回覆（可簡答 1～10）；確認後直接從 **T1 Prisma + T2 插件殼** 開第 1 期實作 PR。
+請就 §12 決策清單回覆（可簡答 1～13）；確認後直接從 **T1 Prisma + T2 插件殼** 開第 1 期實作 PR。
 
 ---
 
@@ -600,6 +759,9 @@ MVP 可先只上「通用電子料」一類：`partNumber`（必填、主匹配�
 3. 作為客源所屬銷售員，我可以同意或拒絕聯繫，並在同意後交換工作聯絡方式。  
 4. 作為銷售經理，我只能查看本組銷售員的客／貨明細與進度，看不到他組明細。  
 5. 作為系統管理員，我能配置組別、字典，並處理帳號與異常稽核。  
+6. 作為銷售員，我希望每一筆客／貨都有完整更新日誌，像地產盤源一樣記錄每次跟進、改價與上傳文件。  
+7. 作為本組經理，我可以打開組員的盤源／客源，瀏覽其全部歷史更新與附件；他組經理則不行。  
+8. 作為已同意聯繫的對方，我只能看到對方標為可分享的日誌摘要，看不到內部跟進細節。  
 
 ## 附錄 B — API／Action 清單（草案）
 
@@ -607,6 +769,8 @@ MVP 可先只上「通用電子料」一類：`partNumber`（必填、主匹配�
 - `createCustomerLead` / `updateCustomerLead` / `listMyCustomerLeads` / `getCustomerLead`  
 - `listMatchesForSupply` / `listMatchesForCustomer`  
 - `createContactRequest` / `respondContactRequest` / `listContactRequests`  
+- `listTimelineForSubject` / `addTimelineNote` / `uploadTimelineAttachment` / `downloadTradingAttachment`  
+- `voidTimelineEntry`（Admin）  
 - `adminUpsertSalesTeam` / `adminAssignMember` / `adminUpsertTradeTerm` / `adminUpsertSpec*`  
 - `managerListTeamOverview`  
 - `rebuildMatchesForOffer`（Admin／系統）  
