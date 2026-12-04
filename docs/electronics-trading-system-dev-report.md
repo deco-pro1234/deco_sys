@@ -605,7 +605,7 @@ model ContactRequest {
 | `/team` | 經理 | 本組成員與組內總覽 |
 | `/admin` | Admin | 組、字典、重建匹配、OpenRouter、稽核 |
 
-> 路徑前綴**非重點**（根路徑或 `/trading` 皆可，S6-0.2）；上表為模組地圖。建倉須**預留 AI 相關環境變數**（OpenRouter 金鑰、各功能 model id／開關等，見工作坊 S6.5a）。
+> 路徑前綴**非重點**（S6-0.2）。AI：**統一 OpenRouter**，**不同功能可配不同模型**（`AI_MODEL_CONTRACT`／`AI_MODEL_MATCH`／`AI_MODEL_OCR_ASSIST`…，見 S6.5a）。
 
 ### 7.2 導航整合（新專案內）
 

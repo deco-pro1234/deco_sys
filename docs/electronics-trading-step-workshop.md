@@ -489,8 +489,8 @@ Admin 建立 SalesTeam
 
 | 項 | 規定 |
 |----|------|
-| 金鑰 | `OPENROUTER_API_KEY`（或同等）僅伺服器；前端永不暴露 |
-| 模型 | Admin 可配置 OpenRouter model id；MVP 預設值上線前再定，文件暫記「可配」 |
+| 金鑰 | `OPENROUTER_API_KEY` 僅伺服器；前端永不暴露（與匹配／OCR 等共用供應商） |
+| 模型 | 經 OpenRouter；本功能用 `AI_MODEL_CONTRACT`（可與其他功能不同模型）；Admin 可覆寫 |
 | 失敗 | 可改手動貼上／純範本填空；不阻斷 Deal |
 | 稽核 | 記錄 model、prompt 雜湊／長度、耗時；**不**把完整 prompt 含 PII 無控輸出到客戶端日誌 |
 | 法律 | UI 明示「AI 草稿須人工審核，不構成自動簽約」 |
@@ -514,7 +514,7 @@ Admin 建立 SalesTeam
 | D9 | AI 輸出須經發起人確認才算正式版；可多版重產 |
 | D10 | **無貨源來源約**時允許降級生成（結構化＋範本殼）並警告；不禁止 AI |
 | D11 | 附加細則 MVP＝**單一純文字框**；後期若需要再升級條列多段 |
-| D12 | 預設模型＝Admin 可配；具體 id 上線前再定 |
+| D12 | 統一 OpenRouter；出約模型＝`AI_MODEL_CONTRACT`（可與匹配等不同）；Admin 可配；具體 id 上線前再定 |
 
 #### S2 簽核／修訂紀錄
 
@@ -898,25 +898,33 @@ DealIntent CONFIRMED
 | 4 | CI：lint／typecheck／單測（match／permissions） |
 | 5 | **預留完整 AI／基礎設施環境變數**（見 S6.5a；值可後補，鍵名進 `.env.example`） |
 
-### S6.5a 環境變數預留（伺服器端；前端永不暴露金鑰）
+### S6.5a AI 接入原則與環境變數（伺服器端）
+
+**已鎖定方向（依你回覆）：**
+
+1. **統一經 OpenRouter** 呼叫（同一 `OPENROUTER_API_KEY`／可選 `OPENROUTER_BASE_URL`）。  
+2. **按功能使用不同模型 id**（成交約、匹配評分、OCR 輔助等各自配置，可不同）。  
+3. Admin 後台可覆寫模型 id；環境變數為預設值。  
+4. 金鑰**僅伺服器**；前端永不暴露。  
+5. 某功能無模型／無金鑰 → 該功能降級或關閉，**不阻塞**非 AI 主流程。
 
 | 變數（建議名） | 用途 | MVP |
 |----------------|------|-----|
 | `DATABASE_URL` | Postgres | 必填才能跑 |
 | `AUTH_SECRET`／Session 相關 | 登入 | 必填 |
-| `OPENROUTER_API_KEY` | 統一 AI 出口（出約、匹配、OCR 輔助等） | **鍵必預留**；無鍵則 AI 功能降級／關閉 |
+| `OPENROUTER_API_KEY` | **唯一** AI 供應商金鑰（OpenRouter） | **鍵必預留** |
 | `OPENROUTER_BASE_URL` | 可選自訂 endpoint | 預留 |
-| `AI_MODEL_CONTRACT` | S2.8 成交約生成模型 id | 預留；Admin 可覆寫 |
-| `AI_MODEL_MATCH` | S4.10 匹配可能性模型 id | 預留（第 2 期啟用） |
-| `AI_MODEL_OCR_ASSIST` | 來源合約／規格 OCR 後整理或補欄 | 預留 |
-| `AI_MODEL_DEFAULT` | 未指定功能時的後備模型 | 預留 |
-| `AI_MATCH_ENABLED` | `true`／`false` 開關 AI 匹配 | 預設 false |
+| `AI_MODEL_CONTRACT` | S2.8 成交約生成用模型 | 預留；可與其他功能不同 |
+| `AI_MODEL_MATCH` | S4.10 匹配可能性用模型 | 預留（第 2 期） |
+| `AI_MODEL_OCR_ASSIST` | OCR／規格整理輔助用模型 | 預留 |
+| `AI_MODEL_DEFAULT` | 未單獨配置之功能的後備模型 | 預留 |
+| `AI_MATCH_ENABLED` | 開關 AI 匹配 | 預設 false |
 | `AI_CONTRACT_ENABLED` | 開關 AI 出約 | 預設 true（有 key 時） |
 | `AI_OCR_ASSIST_ENABLED` | 開關 OCR 輔助 | 預設 false |
 | `AI_REQUEST_TIMEOUT_MS` | 逾時 | 預留 |
-| `AI_MAX_TOKENS_*` | 各功能上限（可選） | 預留 |
+| `AI_MAX_TOKENS_CONTRACT` 等 | 各功能 token 上限（可選） | 預留 |
 
-**原則：** 凡報告中已寫或預留的 AI 能力（出約、匹配評分、OCR 輔助），建倉時**一律先留環境變數與設定位**；未配置金鑰時 UI 顯示不可用／走規則或手填降級，不阻塞主流程。
+後續若再加 AI 能力：仍走 OpenRouter，**新增對應 `AI_MODEL_<FEATURE>`**，不必換供應商。
 
 ### S6.6 工作預設決策（請同意或改）
 
@@ -925,7 +933,7 @@ DealIntent CONFIRMED
 | 1 | **路徑前綴非重點**（根路徑或 `/trading` 皆可）；以模組地圖為準 | **已採納你的意見** |
 | 2 | MVP UI：**簡體中文（zh-CN）為主**；en 可骨架 | **傾向已確認** |
 | 3 | 成交獨立 **deals 工作區**（見 S6.3a）；詳情可深鏈 | 待你確認 |
-| 4 | T0 **廣泛預留 AI 環境變數**（S6.5a），不限單一 `OPENROUTER_API_KEY` | **已採納你的意見** |
+| 4 | **OpenRouter 統一出口**＋**每功能獨立模型 id**（S6.5a） | **已確認** |
 | 5 | 倉庫正式名**後補**；報告完成後**另行開發** | **已確認** |
 
 請回覆 **`同意 S6`**（接受上表，尤其題 3）或 `同意 S6，但改：…`。
@@ -976,3 +984,4 @@ DealIntent CONFIRMED
 | 2026-12-04 | S6 | 題 5 確認 | 倉庫正式名**後補**；不阻 S6／S7 |
 | 2026-12-04 | S6 | 修訂 0.1 | UI **簡體中文為主**；補充「獨立 /deals」說明 |
 | 2026-12-04 | S6 | 修訂 **0.2** | 路徑前綴非重點；**廣預留 AI env**；報告後另行開碼 |
+| 2026-12-04 | S6 | 修訂 0.2+ | **OpenRouter 統一**；不同功能不同模型 id |
