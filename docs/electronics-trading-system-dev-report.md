@@ -609,7 +609,7 @@ model ContactRequest {
 
 ### 7.2 導航整合（新專案內）
 
-- 新專案自有 TopNav／i18n（zh／en 於 S6 認證）  
+- 新專案自有 TopNav／i18n（**MVP 簡體中文 zh-CN 為主**；en 骨架；於 S6 認證）  
 - **不**修改 deco_sys `plugins.ts`  
 - 路由以業務為一級選單（貨源／客源／匹配／聯繫／組／管理）  
 
