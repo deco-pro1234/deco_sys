@@ -1,8 +1,9 @@
 # 工程作業系統 — 完整開發報告（Greenfield）
 
-**版本：** v1.0 規劃稿  
+**版本：** v1.1 規劃稿（已對接 WhatsApp Gateway 第三方接入指南）  
 **日期：** 2026-12-07（Hong Kong）  
-**性質：** 重新開發一套專案，**不是**優化現有 deco_sys 項目管理功能。
+**性質：** 重新開發一套專案，**不是**優化現有 deco_sys 項目管理功能。  
+**WhatsApp 來源：** 《WhatsApp Gateway Third-party integrators／第三方業務專案接入指南》（PDF，Cloud Gateway `wa-bot-2424242.up.railway.app`）。
 
 ---
 
@@ -23,7 +24,7 @@
 | 現有項目管理（分類樹／重型分組／複雜待辦） | 放棄作為主產品；不優化延續 |
 | 開發方式 | 推倒產品與資料模型，重新開發 |
 | 技術底座 | 可精選重用：登入思路、附件、PDF 字型、部署、提醒冪等概念 |
-| WhatsApp | 不自建收發；對接另一轉駁專案 |
+| WhatsApp | 不自建收發；對接 Cloud Gateway（契約已見第三方接入指南） |
 | AI 全庫學習 | 北極星願景；v1 只預留資料，v2+ 以 RAG 落地 |
 
 ---
@@ -88,18 +89,140 @@
 毛利粗算 = 已收（或應收）− 支出（產品可選口徑）
 ```
 
-### 2.4 WhatsApp（外部轉駁）
+### 2.4 WhatsApp（Cloud Gateway 第三方接入 — 已對照正式指南）
 
-另一專案已負責 WhatsApp 收發轉駁。本系統只定規則，並把白名單用戶／群組的訊息投遞給轉駁系統；由對方分辨電話號碼與群組並完成通訊。
+本系統**只經 HTTPS 契約**接入既有 WhatsApp Multi-Project Gateway；**不要**自建第二個 WA Web／Baileys／Business API client，也不要打 `/v1/agent/*`。
 
-| 本系統 | 轉駁系統 |
-|--------|----------|
-| 通知規則、範本、變數 | 解析 phone／group |
-| 白名單用戶／群組鍵值 | 實際 WhatsApp 收發 |
-| 組裝 payload、冪等發送、留 DispatchLog | 投遞結果／失敗回報（建議） |
-| v1 可只做出站 | 入站 webhook 回寫（可選，非 v1 必須） |
+#### 系統模型
 
-**建議首批規則：** 訂金／尾數到期前 N 日、當日、逾期；項目重要狀態／後加單確認（可開關）；工作到期未完成／被忽略排程。
+```text
+[本業務系統] --HTTPS + Bearer project token--> [Cloud Gateway]
+                                                    |
+                                         Postgres queue / routing / sticky
+                                                    v
+                                         [Local Agent on home PC]
+                                                    |
+                                         WhatsApp Web（單一號碼）
+```
+
+| 組件 | 角色 |
+|------|------|
+| Cloud Gateway | 路由、出站佇列、專案註冊、HMAC inbound webhook |
+| Local Agent | 本機 wwebjs；heartbeat／inbound／lease-ack |
+| 本業務專案 | 收 webhook；用 `POST /v1/messages` 回覆／主動出站 |
+
+| 項目 | 值 |
+|------|-----|
+| Gateway | `https://wa-bot-2424242.up.railway.app` |
+| Health | `GET /v1/health`（無需 auth；需 `agent.connected=true`） |
+| Admin UI | `/admin/` |
+| 參考 | `packages/contracts`、`packages/demo-project`（Gateway repo） |
+
+**互動模式：** 業務專案**不 poll** 出站佇列。使用者發 WA → agent → gateway 路由 → `POST` 本系統 webhook（HMAC）→ 業務邏輯 → `POST /v1/messages` → gateway 佇列 → agent lease → WhatsApp。
+
+#### 接入步驟（本系統必須完成）
+
+1. **建立專案（Admin）**  
+   `POST /v1/admin/projects` + `Authorization: Bearer <ADMIN_API_KEY>`  
+   欄位：`id`（`^[a-z0-9][a-z0-9_-]{0,63}$`，同時是 sticky `轉#CODE`）、`name`、`inboundWebhookUrl`（公開 HTTPS 絕對 URL）。  
+   可選：`inboundWebhookSecret`（≥8）、`token`（≥16）、`rateLimitPerMinute`。  
+   **201 只顯示一次** `token` + `inboundWebhookSecret`，立刻存入 secrets（勿 commit）。重複 id → `409 project_exists`。
+
+2. **Inbound webhook**  
+   實作 `POST /…/inbound`：驗 HMAC（見下）；約 8 秒內回 2xx；用 `eventId` 去重。
+
+3. **路由白名單**  
+   `PUT /v1/routing` + Bearer **project token**（全量替換 snapshot）：
+
+   ```json
+   {
+     "allowedPhones": ["85291110001"],
+     "groups": [{ "jid": "120363xxxxxx@g.us", "label": "Finance", "enabled": true }]
+   }
+   ```
+
+   - 電話：可多專案並列（multi-eligible + sticky `轉#`）  
+   - 群組：跨 active 專案**互斥**；重疊 → `409 routing_conflict`  
+   - 空陣列會清掉 snapshot，勿誤觸  
+   - 讀取：`GET /v1/routing`
+
+4. **出站發送**  
+   `POST /v1/messages`：
+
+   ```json
+   {
+     "to": "85291110001",
+     "text": "【尾數提醒】…",
+     "idempotencyKey": "receivable:abc:due-1d:2026-12-08",
+     "priority": "system"
+   }
+   ```
+
+   | 欄位 | 必填 | 說明 |
+   |------|------|------|
+   | `to` | 是 | 純數字電話（無 `+`，例 `85291110001`）或完整群組 JID `…@g.us` |
+   | `text` | 是 | 非空；agent 約截斷 4000 字 |
+   | `idempotencyKey` | 是 | 對 `(projectId, key)` 冪等 |
+   | `priority` | 否 | `conversation` \| `system` \| `broadcast`（預設 `system`） |
+
+   201 新建／200 同 key 已存在。狀態：`GET /v1/messages/:id` → `queued` \| `leased` \| `sent` \| `failed` \| `dead`。  
+   **出站僅 text**；沒有 URL／圖檔出站 API。
+
+5. **Sticky 轉#**  
+   使用者 DM `轉#<projectId>` 綁定電話→專案；`轉#列表` 列出可用 code。群組忽略切換。多 eligible 且無 sticky → **不打 webhook**，gateway 提示選專案。
+
+#### Inbound HMAC（本系統必做）
+
+| Header | 值 |
+|--------|-----|
+| `Content-Type` | `application/json` |
+| `x-wa-timestamp` | Unix seconds 字串 |
+| `x-wa-signature` | hex HMAC-SHA256 |
+
+```text
+signature = hex(HMAC_SHA256(
+  secret = inboundWebhookSecret,
+  message = `${timestamp}.${rawBodyUtf8}`
+))
+```
+
+驗證：`|now−ts| ≤ 300`；對**原始 UTF-8 body**（勿重新 serialize）算 HMAC；timing-safe 比對。
+
+Inbound body 摘要：`eventId`、`projectId`、`chatType`、`chatId`、`senderPhone`、`text`、`timestamp`、`raw`（可含媒體；白名單 MIME、≤5MB；優先 `raw.media.url`）。  
+2xx ≈ 已送達；非 2xx／超時記 failure；**無文件化自動重送** → 本系統必須對 `eventId` 冪等。
+
+#### Secrets／環境變數（本系統）
+
+| Env | 意義 |
+|-----|------|
+| `WA_GATEWAY_BASE_URL` | `https://wa-bot-2424242.up.railway.app` |
+| `WA_PROJECT_ID` | 與 gateway project id 相同 |
+| `WA_PROJECT_TOKEN` | Bearer（出站／routing） |
+| `WA_INBOUND_WEBHOOK_SECRET` | HMAC secret |
+| （ops）`ADMIN_API_KEY` | 僅建立／管理專案時使用；勿進前端 |
+
+#### 禁止事項（對本系統開發約束）
+
+1. 同一號碼再開第二個 WA client  
+2. 跨專案共用 token／webhook secret  
+3. 多 eligible 時假設電話獨占  
+4. 搶已被其他 active 專案綁定的群組 JID  
+5. 從業務專案打 `/v1/agent/*`  
+6. 無意清空時 `PUT` 空 routing  
+7. 期待出站 URL／媒體  
+8. 把 local-agent／demo-project 當本業務服務部署  
+
+#### 建議首批業務規則（仍由本系統定義）
+
+訂金／尾數到期前 N 日、當日、逾期；項目重要狀態／後加單確認（可開關）；工作到期未完成／被忽略排程。每則出站對應一個 `idempotencyKey`，並寫入 `ReminderDispatchLog`（對齊 gateway message id／狀態）。
+
+#### 已知缺口（規劃時需接受）
+
+| Gap | 影響 |
+|-----|------|
+| Outbound media 僅 text | 催收／通知只能純文字；PDF 連結需另開可公開 URL 再貼在 text（若產品需要） |
+| Webhook 無文件化自動重送 | 入站處理必須冪等；失敗靠監控 |
+| Text ~4000 | 長報價摘要需截斷或分拆訊息 |
 
 ---
 
@@ -141,9 +264,9 @@
 | Receivable / Payment | 應收與實收 |
 | LedgerEntry | 收支；可選 projectId |
 | ScheduleItem（可選 v1/v2） | 排程／當日事項 |
-| WhatsAppTarget | 白名單 USER｜GROUP |
-| NotificationRule | 事件類型、提前天數、收件策略 |
-| ReminderDispatchLog | 冪等與送達狀態 |
+| WhatsAppTarget | 白名單：純數字 phone 或群組 JID `…@g.us`（同步至 Gateway routing） |
+| NotificationRule | 事件類型、提前天數、收件策略、priority |
+| ReminderDispatchLog | 本機冪等 key＋Gateway message id／狀態 |
 | Attachment | 多型掛載文件與現場圖 |
 
 **與舊系統：** 不遷移複雜分組／工種框架／重型待辦。歷史資料以匯出或只讀封存處理；新專案 schema 從頭設計。
@@ -191,28 +314,36 @@
 
 ### 7.2 整合重點
 
-- WhatsApp：Outbound API 合約、冪等 key、重試  
-- 白名單鍵以轉駁系統為準  
+- WhatsApp Gateway：依 §2.4 正式契約（routing snapshot、HMAC inbound、`POST /v1/messages`）  
+- 電話格式：純數字無 `+`；群組：完整 `…@g.us` JID  
+- 白名單：本系統 UI 維護後，同步 `PUT /v1/routing`（全量替換）  
 - 審計日誌不可變（或只允許更正附註）  
 - 報價→訂單→項目 事務一致性  
 
-### 7.3 轉駁 Payload 草擬
+### 7.3 出站 Payload（對齊 Gateway 契約）
+
+單次一則 `to`（電話或群組 JID）；群發由本系統對多個 target 各打一次並各用獨立 `idempotencyKey`。
 
 ```json
 {
-  "idempotencyKey": "receivable:abc:due-1d:2026-12-08",
-  "to": [
-    { "type": "user", "phone": "+8529xxxxxxx" },
-    { "type": "group", "id": "group_key_from_relay" }
-  ],
+  "to": "85291110001",
   "text": "【尾數提醒】項目 A 尾數 HKD 12,000 明日到期",
-  "meta": {
-    "projectId": "...",
-    "receivableId": "...",
-    "rule": "RECEIVABLE_DUE"
-  }
+  "idempotencyKey": "receivable:abc:due-1d:2026-12-08",
+  "priority": "system"
 }
 ```
+
+可選：`GET /v1/messages/:id` 輪詢至 `sent`／`failed`／`dead`，回寫 `ReminderDispatchLog`。
+
+### 7.4 v1 WhatsApp 實作清單（本業務專案）
+
+| # | 工作 |
+|---|------|
+| 1 | 向 ops 取得 `ADMIN_API_KEY`；註冊 project；安全存放 token／webhook secret |
+| 2 | 公開 `POST /api/whatsapp/inbound`（HMAC＋eventId 去重） |
+| 3 | Admin UI：同步電話／群組白名單 → `PUT /v1/routing` |
+| 4 | 提醒引擎 → `POST /v1/messages`＋本地 DispatchLog |
+| 5 | 冒煙：health、routing、出站 sent、入站簽名、群組 409 衝突 |
 
 ---
 
@@ -220,9 +351,9 @@
 
 | 期次 | 範圍 | 成功標準 |
 |------|------|----------|
-| **v1** | 報價→訂單→項目；後加單；動態＋審計日誌；收支／收款；項目財務總結；站內提醒；WhatsApp 出站骨架（規則＋白名單＋打轉駁） | 可完成一單從報價到催收的閉環 |
-| **v2** | AI 報價／時序草稿（RAG）；更完整規則；簡易日曆／當日事項；轉駁送達狀態 | 起草效率明顯提升；催收可追蹤 |
-| **v3** | WhatsApp 入站（若需要）；更深 AI；可選客戶連結 | 觸達與自動化覆蓋日常營運 |
+| **v1** | 報價→訂單→項目；後加單；動態＋審計日誌；收支／收款；項目財務總結；站內提醒；WhatsApp：**註冊專案＋routing＋出站催收＋HMAC inbound 骨架**（可先只記 log／簡單指令） | 可完成一單從報價到 WhatsApp 催收閉環 |
+| **v2** | AI 報價／時序草稿（RAG）；更完整規則；簡易日曆／當日事項；追蹤 `GET /v1/messages/:id` 送達狀態 | 起草效率明顯提升；催收可追蹤 |
+| **v3** | 入站業務指令（若需要）；更深 AI；可選客戶連結；文字內嵌可公開文件連結（因無出站媒體） | 觸達與自動化覆蓋日常營運 |
 
 ---
 
@@ -243,7 +374,10 @@
 | 風險 | 緩解 |
 |------|------|
 | 範圍膨脹重回複雜 PM | 死守不做清單；項目 UI 少 Tab |
-| 轉駁 API 未定 | v1 初就鎖定合約與測試環境 |
+| Gateway Local Agent 離線 | 出站前檢查 `GET /v1/health`；失敗入重試／告警 |
+| 群組 routing_conflict | UI 提示群組已被其他專案占用；勿強搶 |
+| 多專案電話無 sticky | 文件化教使用者 `轉#<id>`；否則入站不達 |
+| 無出站媒體／無 webhook 自動重送 | 純文字＋冪等；監控 delivery failure |
 | AI 過早承諾 | v1 只預留；對外話術為「草稿協助」 |
 | 雙系統混亂 | 明確切日與只讀策略 |
 | 催收擾民 | 規則可關、頻率上限、白名單審核 |
@@ -257,7 +391,9 @@
 | 1 | v1 是否包含日曆（月曆＋當日）？ | 可放到 v2；v1 先金錢＋日誌＋提醒 |
 | 2 | 舊站：只讀並行或可用即切？ | 只讀封存 30–60 日 |
 | 3 | 新專案：新 repo 還是 monorepo 新 app？ | 新 repo 或同 org 新服務，界線最清 |
-| 4 | 轉駁 API 文件／測試端點何時提供？ | 與 v1 開工並行 |
+| 4 | Gateway project `id`（轉# code）命名？ | 建議短碼如 `deco-ops`／`ops`（符合 id 正則） |
+| 5 | 向 ops 取 `ADMIN_API_KEY`／專案 token 的負責人？ | 開工前取得並存 Railway secrets |
+| 6 | v1 入站要做業務指令，還是只驗簽＋記 log？ | 建議先驗簽＋記 log；指令放 v2/v3 |
 
 ---
 
